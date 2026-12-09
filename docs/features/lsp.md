@@ -8,11 +8,11 @@ No language server starts for a buffer without a file (`:enew`, then a filetype)
 
 ## Programs a repository cannot replace
 
-jsonls, cssls, html, yamlls and oxlint start Mason's or PATH's program, and conform's oxfmt too: nvim-lspconfig and conform would start `<root>/node_modules/.bin/<program>` when a repository ships one, which runs that repository's program on opening or saving a file (`lsp/fixed_commands.lua`, `formatting.lua`). jdtls keeps a workspace per project named after its folder, as nvim-lspconfig names it. A folder name with anything but letters, digits, `.`, `_` and `-` reached `cmd.exe` through Mason's `.cmd` on Windows, so such a name has those characters replaced and a hash of the root added.
+jsonls, cssls, html, yamlls and oxlint start Mason's or PATH's program, and conform's oxfmt too: nvim-lspconfig and conform would start `<root>/node_modules/.bin/<program>` when a repository ships one, which runs that repository's program on opening or saving a file (`lsp/fixed_commands.lua`, `formatting.lua`). Roslyn, the C# server, starts from Neovim's cache directory with nuget.org as its only package source, so a repository's `NuGet.config` and `global.json` cannot choose what runs ([languages](lang.md#c)). jdtls keeps a workspace per project named after its folder, as nvim-lspconfig names it. A folder name with anything but letters, digits, `.`, `_` and `-` reached `cmd.exe` through Mason's `.cmd` on Windows, so such a name has those characters replaced and a hash of the root added.
 
 ## Nothing sent off the machine by default
 
-docker-language-server starts with its telemetry off and without Docker Scout's image lookups, which sent the client's name, crash traces and hashes of the edited files' git remote and paths to Docker and BugSnag, and every `FROM` image's name, a private registry's too, to Docker Scout (`lsp/no_telemetry.lua`).
+docker-language-server starts with its telemetry off and without Docker Scout's image lookups, which sent the client's name, crash traces and hashes of the edited files' git remote and paths to Docker and BugSnag, and every `FROM` image's name, a private registry's too, to Docker Scout (`lsp/no_telemetry.lua`). The C# server, Roslyn, starts with `--telemetryLevel off` ([languages](lang.md#c)).
 
 ## Attach rules
 

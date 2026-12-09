@@ -1,6 +1,6 @@
 # Languages
 
-C and the Linux kernel first: clangd, cscope and `tags` tuned for big trees, assembly that reads right, CUDA and Visual Studio projects in clangd; then Lisp, Racket, Ruby, Haskell, Lean, Python, Elixir, Rust, TypeScript and Markdown. One spec file per language in `lua/plugins/lang/`, with its parsers, Mason packages, servers, formatters, linters and debugger; code: `lua/features/lang/`, `after/`, `queries/`.
+C and the Linux kernel first: clangd, cscope and `tags` tuned for big trees, assembly that reads right, CUDA and Visual Studio projects in clangd; then Lisp, Racket, Ruby, Haskell, Lean, Python, Elixir, Rust, TypeScript, C# and Markdown. One spec file per language in `lua/plugins/lang/`, with its parsers, Mason packages, servers, formatters, linters and debugger; code: `lua/features/lang/`, `after/`, `queries/`.
 
 ## C and C++
 
@@ -94,6 +94,15 @@ Windows only (`c/msvc_toolchain/`).
 
 Their debuggers: [debugging](dap.md#programs).
 
+## C\#
+
+Microsoft's Roslyn language server (`csharp.lua`), the one Visual Studio Code's C# extension runs, with the `c_sharp` parser. The .NET SDK runs it with `dotnet tool exec`: the pinned `roslyn-language-server` package comes from nuget.org into the NuGet cache, so nothing is installed globally and PATH is left as it is. It starts from Neovim's cache directory, so the opened repository's `NuGet.config` and `global.json` cannot choose the package's source or the SDK that runs it. It opens the nearest `.sln`, `.slnx` or `.csproj` above the file.
+
+- Formatting and code style come from the project's `.editorconfig`, as in Visual Studio and `dotnet format`.
+- Telemetry is off, and the server ends with Neovim instead of staying 15 minutes as a daemon.
+- Loading a project runs its MSBuild files, as any C# IDE does. Restore and design-time builds write the project's `obj` output, so a tree that Visual Studio on Windows and Neovim in WSL both open needs an output directory per system (`ArtifactsPath` or `BaseIntermediateOutputPath` set per OS in `Directory.Build.props`), or each side's restore replaces the other's.
+- No debugger: Microsoft's .NET debugger is licensed for Microsoft's IDEs only.
+
 ## Markdown
 
 markview.nvim renders Markdown in place (`markdown.lua`); it loads at startup, as its README asks. `rumdl` lints without a line-length limit, unless the project's rumdl or markdownlint config sets one.
@@ -127,6 +136,7 @@ For a kernel tree, generate the indexes first: [installation](../installation.md
 | Haskell | `ghc`, `cabal`, `haskell-language-server`, `hlint` |
 | Lean | `elan` |
 | Python | `ruff` |
+| C# | the .NET SDK 10 or later (`dotnet tool exec`) |
 | Parsers | the `tree-sitter` CLI, a C compiler, `curl`, `tar` |
 
 ## Systems

@@ -26,7 +26,7 @@ nvim-config/
 │   │   │                        ANSI colours
 │   │   ├── editor/              explorer, pickers, Trouble, Open Folder, reload, Korean input, key cheat sheet
 │   │   ├── lang/                one file per language: c, asm, cuda, lisp, haskell, lean, python, elixir, rust,
-│   │   │                        typescript, markdown
+│   │   │                        typescript, csharp, markdown
 │   │   ├── lsp/                 servers only for buffers with a file, attach rules, line diagnostics, the
 │   │   │                        remaining Mason packages
 │   │   ├── dap/                 core (nvim-dap, gdb, LLDB, panels), linux_kernel
@@ -59,7 +59,7 @@ The categories are LazyVim's own (its `lazyvim/plugins` and `extras` use the sam
 |---|---|---|
 | `ui` | colorscheme, statusline, notifications, dashboard, search count, keystroke display, man pages, Neovide | [UI](features/ui.md) |
 | `editor` | options, motions, explorer, pickers, formatting, linting, reload, Open Folder, opening from other programs, Korean input, key cheat sheet | [editor](features/editor.md) |
-| `lang` | C, C++, assembly, CUDA, MSVC, Lisp, Racket, Ruby, Haskell, Lean, Python, Elixir, Rust, TypeScript, Markdown | [languages](features/lang.md) |
+| `lang` | C, C++, assembly, CUDA, MSVC, Lisp, Racket, Ruby, Haskell, Lean, Python, Elixir, Rust, TypeScript, C#, Markdown | [languages](features/lang.md) |
 | `lsp` | attach rules, line diagnostics, Mason packages | [language servers](features/lsp.md) |
 | `dap` | nvim-dap, gdb, LLDB, QEMU, Linux kernels, panels | [debugging](features/dap.md) |
 | `util` | where everything is kept, tool paths, `:FeatureStatus`, Discord Rich Presence, the Windows platform code | [utilities](features/util.md) |

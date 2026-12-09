@@ -133,6 +133,8 @@ Programs it runs:
 | [haskell-language-server](https://github.com/haskell/haskell-language-server) | Apache-2.0 | the Haskell server |
 | [Lean 4](https://lean-lang.org) | Apache-2.0 | Lean, through elan |
 | [ruff](https://github.com/astral-sh/ruff) | MIT | Python lint and format |
+| [.NET SDK](https://dotnet.microsoft.com) | MIT | runs the C# server (`dotnet tool exec`) |
+| [Roslyn language server](https://github.com/dotnet/roslyn) | MIT | the C# server |
 | [fcitx5](https://github.com/fcitx/fcitx5) | LGPL-2.1 | the IME switch and state |
 | [superfile](https://github.com/yorukot/superfile) | MIT | Open Folder |
 | [yazi](https://github.com/sxyazi/yazi) | MIT | Open Folder |
