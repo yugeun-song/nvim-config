@@ -11,15 +11,15 @@ return {
     init = function()
       vim.g.lean_config = {
         mappings = true,
-        -- lean.nvim starts the server itself, so `lean` must stay out of
-        -- nvim-lspconfig's opts.servers or two would start.
         lsp = {
+          enable = false,
           init_options = { editDelay = 200, hasWidgets = true },
         },
         infoview = {
           autoopen = true,
           width = 60,
           height = 20,
+          orientation = "horizontal",
           horizontal_position = "bottom",
           indicators = "auto",
           messages = {
@@ -38,6 +38,9 @@ return {
       }
     end,
     config = function()
+      require("features.lang.lean").add_to_path()
+      vim.lsp.enable("leanls")
+
       -- lean.nvim links this to DiagnosticInfo with default = true, which only
       -- yields to a link that already exists; set one explicitly.
       local function link_accomplished()
@@ -50,6 +53,26 @@ return {
         callback = link_accomplished,
       })
     end,
+  },
+  {
+    "stevearc/conform.nvim",
+    opts = {
+      formatters_by_ft = { lean = { "lean_fmt" } },
+      formatters = {
+        lean_fmt = {
+          command = "lake",
+          args = { "--quiet", "exe", "lean-fmt", "format", "-", "--stdin-filename", "$FILENAME" },
+          cwd = function(_, ctx)
+            local root = vim.fs.root(ctx.filename, { "lakefile.toml", "lakefile.lean" })
+
+            if root and vim.uv.fs_stat(vim.fs.joinpath(root, "lean-fmt.toml")) then
+              return root
+            end
+          end,
+          require_cwd = true,
+        },
+      },
+    },
   },
   -- No nvim-treesitter entry: it has no `lean` parser and warns at startup;
   -- lean.nvim registers its own.

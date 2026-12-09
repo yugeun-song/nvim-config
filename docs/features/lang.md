@@ -86,7 +86,7 @@ Windows only (`c/msvc_toolchain/`).
 
 ## Lean, Python, Elixir, Rust, TypeScript
 
-- **Lean 4**: lean.nvim, with the server from elan (`lake serve` runs the toolchain the project pins), not Mason; the infoview opens at the bottom.
+- **Lean 4**: lean.nvim opens the infoview at the bottom. If Lean or Lake is missing from PATH, Neovim checks `$ELAN_HOME/bin` or `~/.elan/bin` before it starts the server. `lake serve` uses the toolchain the project pins. In a Lake project with `lean-fmt.toml`, `:LazyFormat` and `<leader>cf` use its `lean-fmt` for the current buffer. Format on save starts disabled for Lean.
 - **Python**: `ty` (Mason) for types and hover; `ruff`, when on PATH, lints (hover off) and formats through conform; debugpy through nvim-dap-python.
 - **Elixir**: `expert` is the only server; `elixir-ls` stays for debugging. Each session gives Expert a random cookie instead of the public `expert` one and keeps its manager on loopback.
 - **Rust**: rustaceanvim runs its own rust-analyzer (lspconfig's is off); a file outside a cargo project gets `RUSTC_BOOTSTRAP=1` and no cargo autoreload.
