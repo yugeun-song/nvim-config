@@ -12,7 +12,7 @@ jsonls, cssls, html, yamlls and oxlint start Mason's or PATH's program, and conf
 
 ## Nothing sent off the machine by default
 
-docker-language-server starts with its telemetry off and without Docker Scout's image lookups, which sent the client's name, crash traces and hashes of the edited files' git remote and paths to Docker and BugSnag, and every `FROM` image's name, a private registry's too, to Docker Scout (`lsp/no_telemetry.lua`). The C# server, Roslyn, starts with `--telemetryLevel off` ([languages](lang.md#c)).
+docker-language-server starts with its telemetry off and without Docker Scout's image lookups, which sent the client's name, crash traces and hashes of the edited files' git remote and paths to Docker and BugSnag, and every `FROM` image's name, a private registry's too, to Docker Scout (`lsp/no_telemetry.lua`). The C# server, Roslyn, starts with `--telemetryLevel off`, and the .NET CLI that starts it with `DOTNET_CLI_TELEMETRY_OPTOUT` ([languages](lang.md#c)).
 
 ## Attach rules
 

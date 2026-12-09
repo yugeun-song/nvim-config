@@ -32,8 +32,12 @@ return {
           "off",
         },
         cmd_cwd = vim.fn.stdpath("cache"),
-        -- The server runs as a daemon that would stay 15 minutes after Neovim closes.
-        cmd_env = { ROSLYN_LANGUAGE_SERVER_DAEMON_KEEPALIVE = "0" },
+        -- Microsoft's builds of the SDK send telemetry from `dotnet tool exec` and the server's restores.
+        cmd_env = { DOTNET_CLI_TELEMETRY_OPTOUT = "1" },
+        -- nvim-lspconfig's before_init runs the command with --version in Neovim's working directory and waits: about
+        -- a second at each start, and a false error where that directory's global.json picks another SDK. The pinned
+        -- server is newer than the 5.8.0 it checks for.
+        before_init = function() end,
       })
     end,
   },

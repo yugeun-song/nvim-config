@@ -96,12 +96,12 @@ Their debuggers: [debugging](dap.md#programs).
 
 ## C\#
 
-Microsoft's Roslyn language server (`csharp.lua`), the one Visual Studio Code's C# extension runs, with the `c_sharp` parser. The .NET SDK runs it with `dotnet tool exec`: the pinned `roslyn-language-server` package comes from nuget.org into the NuGet cache, so nothing is installed globally and PATH is left as it is. It starts from Neovim's cache directory, so the opened repository's `NuGet.config` and `global.json` cannot choose the package's source or the SDK that runs it. It opens the nearest `.sln`, `.slnx` or `.csproj` above the file.
+Microsoft's Roslyn language server (`csharp.lua`), the one Visual Studio Code's C# extension runs, with the `c_sharp` parser. The .NET SDK runs it with `dotnet tool exec`: the pinned `roslyn-language-server` package comes from nuget.org into the NuGet cache, so nothing is installed globally and PATH is left as it is. It starts from Neovim's cache directory, so the opened repository's `NuGet.config` and `global.json` cannot choose the package's source or the SDK that runs it. nvim-lspconfig's check of the server's version is off: it runs the same command in Neovim's working directory, where the repository's `global.json` applies, and waits about a second for it at each start. It opens the nearest `.sln`, `.slnx` or `.csproj` above the file.
 
 - Formatting and code style come from the project's `.editorconfig`, as in Visual Studio and `dotnet format`.
-- Telemetry is off, and the server ends with Neovim instead of staying 15 minutes as a daemon.
+- Telemetry is off. The server gets `--telemetryLevel off`. The .NET CLI gets `DOTNET_CLI_TELEMETRY_OPTOUT`, because Microsoft's builds of the SDK send telemetry for `dotnet tool exec` and for the server's restores. Each Neovim starts its own server, which ends with Neovim.
 - Loading a project runs its MSBuild files, as any C# IDE does. Restore and design-time builds write the project's `obj` output, so a tree that Visual Studio on Windows and Neovim in WSL both open needs an output directory per system (`ArtifactsPath` or `BaseIntermediateOutputPath` set per OS in `Directory.Build.props`), or each side's restore replaces the other's.
-- No debugger: Microsoft's .NET debugger is licensed for Microsoft's IDEs only.
+- No debugger: Microsoft's .NET debugger is licensed for Microsoft's IDEs only, and no third-party one is set up.
 
 ## Markdown
 

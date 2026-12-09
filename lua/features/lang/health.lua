@@ -87,6 +87,53 @@ local function c_family()
   end
 end
 
+-- `dotnet tool exec`, which starts the C# server, came with the .NET 10 SDK.
+local CSHARP_SDK_MAJOR = 10
+
+-- The newest .NET SDK's major version. The host looks for SDKs where the working directory's global.json points
+-- (sdk.paths), so the query runs from the cache directory, as the C# server does.
+local function dotnet_sdk_major()
+  if vim.fn.executable("dotnet") ~= 1 then
+    return nil
+  end
+
+  local ok, res = pcall(function()
+    return vim.system({ "dotnet", "--list-sdks" }, { text = true, cwd = vim.fn.stdpath("cache") }):wait(5000)
+  end)
+
+  if not ok or res.code ~= 0 then
+    return nil
+  end
+
+  local newest
+
+  for line in (res.stdout or ""):gmatch("[^\n]+") do
+    local major = tonumber(line:match("^(%d+)%."))
+
+    if major and (not newest or major > newest) then
+      newest = major
+    end
+  end
+
+  return newest
+end
+
+local function csharp()
+  local feature = "C# language server (Roslyn)"
+  local advice = { ("the distribution's .NET SDK %d or later (Arch: dotnet-sdk)"):format(CSHARP_SDK_MAJOR) }
+  local major = dotnet_sdk_major()
+
+  if major and major >= CSHARP_SDK_MAJOR then
+    status.available(feature, (".NET SDK %d"):format(major))
+  elseif status.find("dotnet") then
+    local found = major and (".NET SDK %d"):format(major) or "no .NET SDK"
+
+    status.blocked(feature, ("%s; it needs %d or later"):format(found, CSHARP_SDK_MAJOR), advice)
+  else
+    status.blocked(feature, "missing dotnet", advice)
+  end
+end
+
 local function other_languages()
   vim.health.start("Other languages")
   status.programs("Common Lisp REPL", { "sbcl" })
@@ -131,6 +178,8 @@ local function other_languages()
   else
     status.programs("Ruby debugger", { "rdbg" }, { ":MasonInstall rdbg" })
   end
+
+  csharp()
 end
 
 local function parsers()
