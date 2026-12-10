@@ -16,7 +16,10 @@ M.CLANGD_FALLBACK_FLAGS = {
   "-Wextra",
   "-pedantic",
   "-Wshadow",
+  "-Wformat",
+  "-Werror=format-security",
   "-Wno-unused-parameter",
+  "-Wno-language-extension-token",
   "-Wno-c99-extensions",
   "-Wno-c++20-designator",
   "-Wno-empty-translation-unit",
@@ -34,6 +37,8 @@ local INCLUDE_CATEGORIES = table.concat({
 local STYLE = table.concat({
   "BasedOnStyle: LLVM",
   "ColumnLimit: 0",
+  "BreakBeforeTernaryOperators: false",
+  "ContinuationIndentWidth: 0",
   "BreakBeforeBraces: Custom",
   "BraceWrapping: {AfterFunction: true}",
   "InsertBraces: true",
@@ -42,8 +47,7 @@ local STYLE = table.concat({
   "Cpp11BracedListStyle: false",
   "AlignTrailingComments: {Kind: Never}",
   "AlignEscapedNewlines: Left",
-  "IndentPPDirectives: AfterHash",
-  "PPIndentWidth: 1",
+  "IndentPPDirectives: None",
   "IncludeBlocks: Regroup",
   "IncludeCategories: [" .. INCLUDE_CATEGORIES .. "]",
   "IncludeIsMainSourceRegex: '\\.cu$'",
@@ -57,10 +61,12 @@ end
 -- clang-format's --style for a buffer without a .clang-format, indented as the buffer is.
 function M.clang_format_style(buf)
   local bo = vim.bo[buf]
+  local indent = bo.shiftwidth > 0 and bo.shiftwidth or bo.tabstop
 
-  return ("{%s, IndentWidth: %d, TabWidth: %d, UseTab: %s}"):format(
+  return ("{%s, IndentWidth: %d, BracedInitializerIndentWidth: %d, TabWidth: %d, UseTab: %s}"):format(
     STYLE,
-    bo.shiftwidth > 0 and bo.shiftwidth or bo.tabstop,
+    indent,
+    indent,
     bo.tabstop,
     bo.expandtab and "Never" or "ForIndentation"
   )
