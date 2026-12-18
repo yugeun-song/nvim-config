@@ -12,6 +12,8 @@ local PROGRAMS = {
   { "fd", "https://github.com/sharkdp/fd", "MIT or Apache-2.0", "file search" },
   { "cscope", "https://cscope.sourceforge.net", "BSD-3-Clause", "symbol navigation" },
   { "Universal Ctags", "https://ctags.io", "GPL-2.0", "the `tags` file" },
+  { "GNU GLOBAL", "https://www.gnu.org/software/global/", "GPL-3.0-or-later", "gtags symbol search" },
+  { "Node.js", "https://nodejs.org", "MIT", "Mason's npm packages and npm launchers" },
   { "GDB", "https://www.gnu.org/software/gdb", "GPL-3.0", "the debug adapter" },
   { "LLDB", "https://lldb.llvm.org", "Apache-2.0 WITH LLVM-exception", "C and C++ on macOS (lldb-dap)" },
   { "QEMU", "https://www.qemu.org", "GPL-2.0, parts under other licenses", "user-mode and kernel targets" },
