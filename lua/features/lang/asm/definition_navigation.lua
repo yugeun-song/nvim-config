@@ -1351,11 +1351,19 @@ local PREPROCESSOR_TAKES_NEXT = {
   ["-I"] = true,
   ["-isystem"] = true,
   ["-iquote"] = true,
+  ["-idirafter"] = true,
+  ["-iprefix"] = true,
+  ["-iwithprefix"] = true,
+  ["-iwithprefixbefore"] = true,
+  ["-isysroot"] = true,
+  ["-F"] = true,
+  ["-iframework"] = true,
   ["-D"] = true,
   ["-U"] = true,
   ["-include"] = true,
   ["-imacros"] = true,
   ["-target"] = true,
+  ["-arch"] = true,
 }
 
 local PREPROCESSOR_PREFIXES = {
@@ -1364,9 +1372,47 @@ local PREPROCESSOR_PREFIXES = {
   "-U",
   "-isystem",
   "-iquote",
+  "-idirafter",
+  "-iprefix",
+  "-iwithprefix",
+  "-iwithprefixbefore",
+  "-isysroot",
+  "-F",
+  "-iframework",
   "-include",
   "-imacros",
   "--target=",
+  "--include-directory=",
+}
+
+local SAFE_STANDALONE_FLAGS = {
+  ["-nostdinc"] = true,
+  ["-undef"] = true,
+  ["-m32"] = true,
+  ["-m64"] = true,
+  ["-mbig-endian"] = true,
+  ["-mlittle-endian"] = true,
+  ["-mthumb"] = true,
+  ["-marm"] = true,
+}
+
+local COMPILER_WRAPPERS = {
+  ccache = true,
+  sccache = true,
+  distcc = true,
+}
+
+local MSVC_DRIVERS = {
+  cl = true,
+  ["clang-cl"] = true,
+}
+
+local MSVC_FLAG_MAP = {
+  { from = "/I", to = "-I" },
+  { from = "/imsvc", to = "-isystem" },
+  { from = "/D", to = "-D" },
+  { from = "/U", to = "-U" },
+  { from = "/FI", to = "-include" },
 }
 
 local function safe_flag_value(val)
@@ -1383,7 +1429,64 @@ local function is_safe_prefixed_flag(arg)
   return false
 end
 
--- Extract only safe preprocessor and target flags from a compile_commands.json entry and force C mode for clangd_asm.
+local function compiler_basename(path)
+  if type(path) ~= "string" or path == "" then
+    return ""
+  end
+
+  return vim.fs.basename(path:gsub("\\", "/")):lower():gsub("%.exe$", "")
+end
+
+local WP_PREFIX = "-Wp,"
+
+local WP_FLAG_PREFIXES = { "-D", "-U", "-I" }
+
+local COMPILER_SUFFIXES = { "-gcc", "-cc", "-g++", "-c++", "-clang++", "-clang", "-cpp", "-as" }
+
+-- Cross-GCC names carry the target triple in argv[1] (e.g. aarch64-linux-gnu-gcc, riscv64-unknown-elf-gcc).
+local function infer_target_from_compiler(name)
+  local base = name:gsub("%-%d[%d%.]*$", "")
+
+  for _, suffix in ipairs(COMPILER_SUFFIXES) do
+    if vim.endswith(base, suffix) then
+      local triple = base:sub(1, #base - #suffix)
+
+      if safe_flag_value(triple) and triple:find("^[%w_]+%-[%w_%-]+$") then
+        return triple
+      end
+    end
+  end
+
+  return nil
+end
+
+local function append_wp_flags(out, arg)
+  local parts = vim.split(arg:sub(#WP_PREFIX + 1), ",", { plain = true })
+  local i = 1
+
+  while i <= #parts do
+    local p = parts[i]
+
+    if vim.list_contains(WP_FLAG_PREFIXES, p) and safe_flag_value(parts[i + 1]) then
+      out[#out + 1] = p
+      out[#out + 1] = parts[i + 1]
+      i = i + 1
+    else
+      for _, prefix in ipairs(WP_FLAG_PREFIXES) do
+        if vim.startswith(p, prefix) and #p > #prefix and safe_flag_value(p:sub(#prefix + 1)) then
+          out[#out + 1] = p
+
+          break
+        end
+      end
+    end
+
+    i = i + 1
+  end
+end
+
+-- Extract only safe preprocessor and target flags from a compile_commands.json or compile_flags.txt entry
+-- and force C mode for clangd_asm, preserving cross-compiler targets across platforms and architectures.
 function M._c_mode_command(entry, file, root_dir)
   local out = vim.list_extend({ C_MODE_DRIVER }, C_MODE_BASE_FLAGS)
 
@@ -1392,22 +1495,68 @@ function M._c_mode_command(entry, file, root_dir)
       or (type(entry.command) == "string" and split_command(entry.command))
       or {}
 
-    local i = 2
+    local start = 1
+
+    while start <= #argv and COMPILER_WRAPPERS[compiler_basename(argv[start])] do
+      start = start + 1
+    end
+
+    local driver = compiler_basename(argv[start])
+    local is_msvc = MSVC_DRIVERS[driver] == true
+    local has_target = false
+    local i = start + 1
 
     while i <= #argv do
       local a = argv[i]
 
       if type(a) == "string" then
         if PREPROCESSOR_TAKES_NEXT[a] and safe_flag_value(argv[i + 1]) then
+          if a == "-target" then
+            has_target = true
+          end
+
           out[#out + 1] = a
           out[#out + 1] = argv[i + 1]
           i = i + 1
-        elseif a == "-nostdinc" or is_safe_prefixed_flag(a) then
+        elseif SAFE_STANDALONE_FLAGS[a] or is_safe_prefixed_flag(a) then
+          if vim.startswith(a, "--target=") then
+            has_target = true
+          end
+
           out[#out + 1] = a
+        elseif vim.startswith(a, WP_PREFIX) then
+          append_wp_flags(out, a)
+        elseif is_msvc then
+          if a == "/X" then
+            out[#out + 1] = "-nostdinc"
+          else
+            for _, map in ipairs(MSVC_FLAG_MAP) do
+              if a == map.from and safe_flag_value(argv[i + 1]) then
+                out[#out + 1] = map.to
+                out[#out + 1] = argv[i + 1]
+                i = i + 1
+
+                break
+              elseif vim.startswith(a, map.from) and #a > #map.from and safe_flag_value(a:sub(#map.from + 1)) then
+                out[#out + 1] = map.to
+                out[#out + 1] = a:sub(#map.from + 1)
+
+                break
+              end
+            end
+          end
         end
       end
 
       i = i + 1
+    end
+
+    if not has_target then
+      local inferred = infer_target_from_compiler(driver)
+
+      if inferred then
+        out[#out + 1] = "--target=" .. inferred
+      end
     end
   elseif type(root_dir) == "string" and root_dir ~= "" and safe_flag_value(root_dir) then
     out[#out + 1] = "-I" .. root_dir
@@ -1416,6 +1565,42 @@ function M._c_mode_command(entry, file, root_dir)
   out[#out + 1] = file
 
   return out
+end
+
+local function compile_flags_entry(file)
+  local path = vim.fs.find("compile_flags.txt", { upward = true, path = vim.fs.dirname(file), type = "file" })[1]
+
+  if not path then
+    return nil
+  end
+
+  local st = vim.uv.fs_stat(path)
+
+  if not st or st.type ~= "file" or st.size > MAX_CLANGD_CONFIG_BYTES then
+    return nil
+  end
+
+  local fd = io.open(path, "rb")
+
+  if not fd then
+    return nil
+  end
+
+  local text = fd:read("*a")
+
+  fd:close()
+
+  local arguments = { C_MODE_DRIVER }
+
+  for line in vim.gsplit(text, "\r?\n") do
+    local flag = vim.trim(line)
+
+    if flag ~= "" and flag:sub(1, 1) ~= "#" then
+      arguments[#arguments + 1] = flag
+    end
+  end
+
+  return { directory = vim.fs.dirname(path), arguments = arguments }
 end
 
 local function clangd_configured_db(dir)
@@ -1478,8 +1663,8 @@ local function compile_db_for(file)
   return nil
 end
 
-local function find_compile_entry_async(db, target_key, is_win, done)
-  local worker = function(db_path, wanted, win)
+local function find_compile_entry_async(db, target_key, real_key, is_win, done)
+  local worker = function(db_path, wanted, wanted_real, win)
     local function clean_path(raw)
       local norm = raw:gsub("\\", "/"):gsub("/+", "/")
       local prefix = norm:match("^%a:/") or (norm:sub(1, 1) == "/" and "/" or "")
@@ -1526,7 +1711,9 @@ local function find_compile_entry_async(db, target_key, is_win, done)
             path = e.directory .. "/" .. path
           end
 
-          if clean_path(path) == wanted then
+          local cleaned = clean_path(path)
+
+          if cleaned == wanted or (wanted_real ~= "" and cleaned == wanted_real) then
             return vim.json.encode(e)
           end
         end
@@ -1550,7 +1737,7 @@ local function find_compile_entry_async(db, target_key, is_win, done)
     end)
   end)
 
-  work:queue(db, target_key, is_win)
+  work:queue(db, target_key, real_key or "", is_win)
 end
 
 function M.server()
@@ -1670,9 +1857,13 @@ function M.server()
           local db = compile_db_for(file)
 
           if db then
-            find_compile_entry_async(db, comparable(file), IS_WINDOWS, apply)
+            local real = vim.uv.fs_realpath(file)
+
+            find_compile_entry_async(db, comparable(file), real and comparable(real) or "", IS_WINDOWS, function(entry)
+              apply(entry or compile_flags_entry(file))
+            end)
           else
-            apply(nil)
+            apply(compile_flags_entry(file))
           end
         end, buf)
       end
