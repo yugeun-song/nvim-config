@@ -4,7 +4,7 @@ Rules that keep a language server off where it should not run, the line diagnost
 
 ## Buffers without a file
 
-No language server starts for a buffer without a file (`:enew`, then a filetype): Neovim would send it the URI `file://`, which no server reads (clangd refuses every request, ruff panicked). `vim.lsp.start()`, which every server goes through (those `vim.lsp.enable()` starts, rustaceanvim's, haskell-tools'), starts and attaches nothing to such a buffer (`file_buffers.lua`), so nothing is sent; no server's configuration is rewritten, and Neovim keeps the ones it resolved. A server attached to one by other means leaves it at once. Once the buffer gets a name (`:w name`, `:file`, `:saveas`), the servers enabled for its filetype start. rustaceanvim and haskell-tools start theirs only for a buffer with a file, so they start when the file is opened again (`:e`).
+No language server starts for a buffer without a file (`:enew`, then a filetype): Neovim would send it the URI `file://`, which no server reads (clangd refuses every request, ruff panicked). `vim.lsp.start()`, which every server goes through (those `vim.lsp.enable()` starts, rustaceanvim's, haskell-tools'), starts and attaches nothing to such a buffer (`file_buffers.lua`, in place before nvim-lspconfig, rustaceanvim or haskell-tools starts one), so nothing is sent; no server's configuration is rewritten, and Neovim keeps the ones it resolved. A server attached to one by other means leaves it at once. Once the buffer gets a name (`:w name`, `:file`, `:saveas`), the servers enabled for its filetype start. rustaceanvim and haskell-tools start theirs only for a buffer with a file, so they start when the file is opened again (`:e`).
 
 ## Programs a repository cannot replace
 

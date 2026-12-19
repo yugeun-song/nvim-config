@@ -10,13 +10,15 @@ return {
   },
   {
     "mrcjkb/rustaceanvim",
-    dependencies = { "neovim/nvim-lspconfig" },
     ft = { "rust" },
     -- stylua: ignore
     keys = {
       { "<leader>dLr", function() vim.cmd.RustLsp("debuggables") end, desc = "Debug: rust debuggables", ft = "rust" },
     },
     config = function()
+      -- It starts its server with the first Rust buffer, before nvim-lspconfig, which installs this, is loaded.
+      require("features.lsp.file_buffers").install()
+
       local opts = {
         server = {
           -- rustaceanvim would connect rust-analyzer to 127.0.0.1:27631 whenever `pgrep lspmux` finds a process of

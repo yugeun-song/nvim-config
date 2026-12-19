@@ -16,7 +16,8 @@ local waiting = {}
 
 local installed = false
 
--- Installed once, before any server starts (lua/plugins/lsp/file_buffers.lua).
+-- Installed once, before any server starts: with nvim-lspconfig (lua/plugins/lsp/file_buffers.lua), or with a plugin
+-- that starts its own server earlier (rustaceanvim, haskell-tools).
 function M.install()
   if installed then
     return
