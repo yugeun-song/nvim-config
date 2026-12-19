@@ -36,7 +36,7 @@ The keys this configuration adds to LazyVim's. `<leader>` is Space and `<localle
 | `<leader>i/` | Search by a typed pattern: pick clangd, cscope, ctags, gtags or ripgrep ([code search](features/editor.md#code-search), any buffer) |
 | `<C-]>` | Jump through `tags` in C, C++ and assembler |
 | `gf` | On an `#include` line, the project's header |
-| `gd`, `gr`, `K` | In assembler: definition, references and hover |
+| `gd`, `gr`, `K` | In assembler, and in the `asm("…")` templates and `.macro` blocks of C: definition, references and hover |
 | `<leader>uB` | Toggle all `#if` branches |
 
 Details: [languages](features/lang.md#c-and-c).

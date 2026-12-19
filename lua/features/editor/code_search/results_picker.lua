@@ -1,6 +1,9 @@
 -- The hits in the Telescope picker of the <leader>i keys (cscope_maps.nvim's); a column, when given, places the cursor.
 local M = {}
 
+-- The name telescope knows a buffer without one by, and previews from the buffer.
+local UNNAMED = "[No Name]"
+
 -- cscope_maps' get_rel_path: ../ for every directory of base the path is not under.
 local function relative(base, path)
   local inside = vim.fs.relpath(base, path)
@@ -21,7 +24,7 @@ local function relative(base, path)
 end
 
 local function entry_maker(item)
-  local shown = relative(vim.fn.getcwd(), item.filename)
+  local shown = item.filename ~= "" and relative(vim.fn.getcwd(), item.filename) or UNNAMED
 
   return {
     value = item,
@@ -40,21 +43,23 @@ local function entry_maker(item)
       return display
     end,
     ordinal = shown .. item.text,
-    path = item.filename,
+    path = item.filename ~= "" and item.filename or UNNAMED,
+    bufnr = item.bufnr,
     lnum = item.lnum,
     col = item.col,
   }
 end
 
 -- As cscope_maps' open_picker: the search goes on the tag stack and the jump list, so <C-t> and <C-o> come back.
-local function remember_origin(tagname)
+function M.remember_origin(tagname)
   local from = { vim.fn.bufnr("%"), vim.fn.line("."), vim.fn.col("."), 0 }
 
   vim.fn.settagstack(vim.fn.win_getid(), { items = { { tagname = tagname, from = from } } }, "t")
   vim.cmd.normal({ "m'", bang = true })
 end
 
--- items: { filename (absolute), lnum, col (0-based byte, optional), text, file_only }.
+-- items: { filename (absolute), lnum, col (0-based byte, optional), text, file_only }, and bufnr when only that buffer
+-- holds the text; its filename may be "".
 function M.open(title, items, tagname)
   local ok, pickers = pcall(require, "telescope.pickers")
 
@@ -75,7 +80,7 @@ function M.open(title, items, tagname)
     end, items)
   end
 
-  remember_origin(tagname)
+  M.remember_origin(tagname)
   pickers
     .new(opts, {
       prompt_title = title,

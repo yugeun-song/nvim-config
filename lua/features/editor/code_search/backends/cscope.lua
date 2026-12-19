@@ -15,17 +15,12 @@ local M = {
   },
 }
 
--- The database cscope_maps' get_result wrapper reads for this buffer.
-local function database(ctx)
-  return vim.fs.find("cscope.out", { upward = true, path = ctx.dir, type = "file" })[1]
-end
-
 function M.offer(ctx)
   if vim.fn.executable("cscope") == 0 then
     return nil, "cscope is not on PATH"
   end
 
-  local found = database(ctx)
+  local found = require("features.lang.c.cscope").database(ctx.dir)
 
   if not found then
     return nil, ("no cscope.out in %s or above"):format(vim.fn.fnamemodify(ctx.dir, ":~"))

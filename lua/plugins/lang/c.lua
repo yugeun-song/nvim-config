@@ -10,6 +10,31 @@ for _, ft in ipairs(c.C_FAMILY) do
   clang_format_by_ft[ft] = { "clang_format" }
 end
 
+-- find's argument is passed as it is, not through a command line: the word under the cursor may hold | or %.
+local cscope_keys = {}
+
+for _, query in ipairs({
+  { "s", "Symbol", "<cword>" },
+  { "g", "Global Def", "<cword>" },
+  { "c", "Callers", "<cword>" },
+  { "d", "Callees", "<cword>" },
+  { "t", "Text", "<cword>" },
+  { "e", "Egrep", "<cword>" },
+  { "f", "File", "<cfile>" },
+  { "i", "Includes", "<cfile>" },
+  { "a", "Assignments", "<cword>" },
+}) do
+  local kind, name, under_cursor = unpack(query)
+
+  cscope_keys[#cscope_keys + 1] = {
+    "<leader>i" .. kind,
+    function()
+      require("cscope").find(kind, vim.fn.expand(under_cursor))
+    end,
+    desc = "Cscope: Find " .. name,
+  }
+end
+
 local specs = {
   {
     "nvim-treesitter/nvim-treesitter",
@@ -59,7 +84,7 @@ local specs = {
       local init_options = opts.servers.clangd.init_options or {}
       local fallback_flags = require("features.lang.c.coding_style").CLANGD_FALLBACK_FLAGS
 
-      init_options.fallbackFlags = vim.iter({ init_options.fallbackFlags or {}, fallback_flags }):flatten():totable()
+      init_options.fallbackFlags = vim.list_extend(vim.list_slice(init_options.fallbackFlags or {}), fallback_flags)
       opts.servers.clangd.init_options = init_options
 
       if vim.fn.has("win32") == 1 then
@@ -98,71 +123,7 @@ local specs = {
     dependencies = { "nvim-telescope/telescope.nvim" },
     -- Its commands and keys load it, and so does gd in assembler asking for cscope's answers (require loads it).
     cmd = { "Cs", "Cscope", "Cstag" },
-    keys = {
-      {
-        "<leader>is",
-        function()
-          require("cscope").find("s", vim.fn.expand("<cword>"))
-        end,
-        desc = "Cscope: Find Symbol",
-      },
-      {
-        "<leader>ig",
-        function()
-          require("cscope").find("g", vim.fn.expand("<cword>"))
-        end,
-        desc = "Cscope: Find Global Def",
-      },
-      {
-        "<leader>ic",
-        function()
-          require("cscope").find("c", vim.fn.expand("<cword>"))
-        end,
-        desc = "Cscope: Find Callers",
-      },
-      {
-        "<leader>id",
-        function()
-          require("cscope").find("d", vim.fn.expand("<cword>"))
-        end,
-        desc = "Cscope: Find Callees",
-      },
-      {
-        "<leader>it",
-        function()
-          require("cscope").find("t", vim.fn.expand("<cword>"))
-        end,
-        desc = "Cscope: Find Text",
-      },
-      {
-        "<leader>ie",
-        function()
-          require("cscope").find("e", vim.fn.expand("<cword>"))
-        end,
-        desc = "Cscope: Find Egrep",
-      },
-      {
-        "<leader>if",
-        function()
-          require("cscope").find("f", vim.fn.expand("<cfile>"))
-        end,
-        desc = "Cscope: Find File",
-      },
-      {
-        "<leader>ii",
-        function()
-          require("cscope").find("i", vim.fn.expand("<cfile>"))
-        end,
-        desc = "Cscope: Find Includes",
-      },
-      {
-        "<leader>ia",
-        function()
-          require("cscope").find("a", vim.fn.expand("<cword>"))
-        end,
-        desc = "Cscope: Find Assignments",
-      },
-    },
+    keys = cscope_keys,
     opts = {
       disable_maps = true,
       cscope = {
@@ -174,87 +135,7 @@ local specs = {
       },
     },
     config = function(_, opts)
-      require("cscope_maps").setup(opts)
-      require("features.util.telescope_exact").guard_cscope()
-
-      local cscope = require("cscope")
-      local get_result = cscope.get_result
-
-      ---@diagnostic disable-next-line: duplicate-set-field
-      cscope.get_result = function(op_n, op_s, symbol, hide_log)
-        local navigation = require("features.lang.asm.definition_navigation")
-        local database = navigation.cscope_database()
-
-        vim.g.cscope_maps_db_file = database and database .. "::@" or nil
-
-        local rc, hits = get_result(op_n, op_s, symbol, hide_log)
-
-        if op_s ~= "g" or not hits then
-          return rc, hits
-        end
-
-        local kept = navigation.real_definitions(hits, symbol)
-
-        return rc, #kept > 0 and kept or hits
-      end
-
-      -- Upstream cscope.tag_get_info() passes tag.cmd and tag.filename directly to `rg -n <filter> <file>` without
-      -- `--`, so a hostile tags file can inject rg options such as `--pre=<cmd>` or trigger SMB access via UNC paths.
-      ---@diagnostic disable-next-line: duplicate-set-field
-      cscope.tag_get_info = function(tag)
-        if type(tag) ~= "table" or type(tag.filename) ~= "string" or type(tag.cmd) ~= "string" then
-          return {}
-        end
-
-        local filename = tag.filename
-
-        if filename == "" or filename:sub(1, 1) == "-" then
-          return {}
-        end
-
-        if vim.fn.has("win32") == 1 and filename:match("^[/\\][/\\]") then
-          return {}
-        end
-
-        local bin = ""
-
-        if vim.fn.executable("rg") == 1 then
-          bin = "rg"
-        elseif vim.fn.executable("grep") == 1 then
-          bin = "grep"
-        end
-
-        if bin == "" then
-          return {}
-        end
-
-        local filter = tag.cmd:gsub("^/", ""):gsub("/$", ""):gsub("[\\~?*|{\\[()%-%.%+]", function(x)
-          return "\\" .. x
-        end)
-
-        local proc = vim
-          .system({ bin, "-n", "--", filter, filename }, {
-            text = true,
-            env = bin == "rg" and { RIPGREP_CONFIG_PATH = "" } or nil,
-          })
-          :wait()
-
-        if proc.code ~= 0 or type(proc.stdout) ~= "string" then
-          return {}
-        end
-
-        local res = {}
-
-        for _, line in ipairs(vim.split(proc.stdout, "\n", { plain = true })) do
-          local lnum, text = line:match("^(%d+):(.*)$")
-
-          if lnum then
-            res[#res + 1] = { lnum = lnum, text = text }
-          end
-        end
-
-        return res
-      end
+      require("features.lang.c.cscope").setup(opts)
     end,
   },
   {

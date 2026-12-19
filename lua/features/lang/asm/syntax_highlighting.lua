@@ -1,70 +1,20 @@
+local inline_templates = require("features.lang.asm.inline_templates")
+local source_text = require("features.lang.asm.source_text")
+local vocabulary = require("features.lang.asm.registers_and_keywords")
+
 local M = {}
 
 local api, ts = vim.api, vim.treesitter
 local ns = api.nvim_create_namespace("assembly_syntax_highlighting")
 local START, PREFIXED, OPERANDS, STRING = 0, 1, 2, 3
 
-local function set(words)
-  local t = {}
+-- How far outside the window an asm statement in it may start or end, and the first step below it.
+local MAX_STATEMENT_LINES = 1000
+local LINES_BELOW = 50
 
-  for word in words:gmatch("%S+") do
-    t[word] = true
-  end
-
-  return t
-end
-
-local prefixes = set("lock rep repe repz repne repnz data16 data32 addr16 addr32 notrack xacquire xrelease")
-local keywords = set([[byte word dword qword tword oword xmmword ymmword zmmword ptr rel
-  lsl lsr asr ror rrx msl uxtb uxth uxtw uxtx sxtb sxth sxtw sxtx]])
-
-local registers = set("sp wsp xzr wzr lr fp pc ip eip rip zero ra gp tp")
-local att_registers = set("cs ds es fs gs ss st")
--- PTX special registers, written %%name in CUDA's inline assembly; %%tid.x and the like take their .x/.y/.z too.
-local ptx_registers = set([[tid ntid laneid warpid nwarpid ctaid nctaid smid nsmid gridid clock clock64 clock_hi
-  globaltimer globaltimer_lo globaltimer_hi lanemask_eq lanemask_le lanemask_lt lanemask_ge lanemask_gt
-  dynamic_smem_size total_smem_size aggr_smem_size clusterid nclusterid cluster_ctaid cluster_nctaid
-  cluster_ctarank cluster_nctarank is_explicit_cluster current_graph_exec]])
-
-local function is_ptx_register(name)
-  return ptx_registers[name] or name:find("^envreg%d+$") or name:find("^pm%d+$") or name:find("^pm%d+_64$")
-end
-
--- PTX operand types (.pred .b32 .u64 .f16x2 .v4 ...): a GAS operand never starts with these.
-local function is_ptx_type(word)
-  return word == ".pred" or word:find("^%.[bsuf]%d+$") or word:find("^%.[bsuf]%d+x%d$") or word:find("^%.v[248]$")
-end
-
-local register_patterns = {
-  "^[re]?[a-d]x$",
-  "^[cd]r%d+$",
-  "^[a-d][hl]$",
-  "^[re]?[sd]i$",
-  "^[re]?[sb]p$",
-  "^[sd]il$",
-  "^[sb]pl$",
-  "^r%d+[dwb]$",
-  "^[xyz]?mm%d+$",
-  "^k[0-7]$",
-  "^[xwvrqdshbfat]%d+$",
-  "^f[tsa]%d+$",
-  "^v%d+%.%d*[bhsdq]$",
-  "_el[0-3]$",
-}
-
-local function is_register(word)
-  if registers[word] then
-    return true
-  end
-
-  for _, pattern in ipairs(register_patterns) do
-    if word:find(pattern) then
-      return true
-    end
-  end
-
-  return false
-end
+-- Over the colours macro_body_highlighting.lua gives a line that tree-sitter misread.
+local TEMPLATE_PRIORITY = vim.hl.priorities.treesitter + 4
+local FILE_PRIORITY = vim.hl.priorities.treesitter + 1
 
 local classified, classified_count = {}, 0
 
@@ -72,10 +22,7 @@ local function classify(word)
   local group = classified[word]
 
   if not group then
-    local lower = word:lower()
-
-    group = is_register(lower) and "@variable.builtin"
-      or keywords[lower] and "@keyword"
+    group = vocabulary.is_register(word) and "@variable.builtin"
       or word:find("^[A-Z][A-Z0-9_]+$") and "@constant"
       or "@variable"
 
@@ -122,11 +69,11 @@ local function percent(line, i, nasm, tmpl)
   if e then
     local name = line:sub(i + skip, e)
 
-    if tmpl and is_ptx_register(name) then
+    if tmpl and vocabulary.is_ptx_register(name) then
       return at(line, "^%.[xyz]%f[^%w_]", e + 1) or e, "@variable.builtin"
     end
 
-    if classify(name) == "@variable.builtin" or att_registers[name:lower()] then
+    if vocabulary.is_att_register(name) then
       return e, "@variable.builtin"
     end
 
@@ -142,7 +89,7 @@ local function percent(line, i, nasm, tmpl)
   return e or i, e and "@variable.parameter" or "@operator"
 end
 
-local function operand(line, i, c, nasm, tmpl)
+local function operand(line, i, c, nasm, tmpl, instruction)
   if c == "," then
     return i, "@punctuation.delimiter"
   elseif c == '"' then
@@ -193,7 +140,21 @@ local function operand(line, i, c, nasm, tmpl)
     local e = at(line, "^[%a_.$][%w_.$]*", i)
     local word = line:sub(i, e)
 
-    return e, tmpl and is_ptx_type(word) and "@type" or classify(word)
+    if tmpl and vocabulary.is_ptx_type(word) then
+      return e, "@type"
+    elseif vocabulary.is_operand_keyword(line, i, e, instruction) then
+      return e, "@keyword"
+    elseif word:find("^[pP]%d+$") and line:find("^/[zmZM]%f[^%w_]", e + 1) then
+      return e + 2, "@variable.builtin"
+    end
+
+    local group = classify(word)
+
+    if group == "@variable.builtin" and vocabulary.is_symbol_place(line, i, e, instruction) then
+      group = "@variable"
+    end
+
+    return e, group
   elseif c:find("[%[%](){}]") then
     return i, "@punctuation.bracket"
   elseif c:find("[-+*/|^&~!<>]") then
@@ -203,7 +164,15 @@ local function operand(line, i, c, nasm, tmpl)
   return i, nil
 end
 
+-- Whether the word ending at E, which starts its statement, is a name being defined: name = value, name .req register.
+local function is_defined_name(line, e)
+  return line:find("^%s*=[^=]", e + 1) ~= nil
+    or vocabulary.ALIAS_DIRECTIVES[line:match("^%s+%.(%a+)%f[^%w_]", e + 1)] ~= nil
+end
+
 local function scan(line, i, j, state, nasm, tmpl, out)
+  local instruction
+
   while i <= j do
     local c = line:sub(i, i)
     local e, group
@@ -235,8 +204,13 @@ local function scan(line, i, j, state, nasm, tmpl, out)
 
       if not e and state < OPERANDS then
         e = at(line, "^%.?[%a_][%w_.]*", i) or nasm and at(line, "^%%[%a_]+", i)
-        if e then
-          group, state = "@function.builtin", prefixes[line:sub(i, e):lower()] and PREFIXED or OPERANDS
+        if e and state == START and is_defined_name(line, e) then
+          group, state = classify(line:sub(i, e)), line:find("^%s*=", e + 1) and OPERANDS or PREFIXED
+        elseif e then
+          instruction = line:sub(i, e)
+          -- Alone it names the register of a C variable: register long number asm("x8").
+          group = e == j and vocabulary.is_register(instruction) and "@variable.builtin" or "@function.builtin"
+          state = vocabulary.PREFIXES[instruction:lower()] and PREFIXED or OPERANDS
         end
       end
 
@@ -244,7 +218,7 @@ local function scan(line, i, j, state, nasm, tmpl, out)
         e, group, state = i, "@punctuation.delimiter", START
       elseif not e then
         state = OPERANDS
-        e, group = operand(line, i, c, nasm, tmpl)
+        e, group = operand(line, i, c, nasm, tmpl, instruction)
       end
     end
 
@@ -320,71 +294,167 @@ local function template_escape(text, state)
   return state
 end
 
-local function has_colon(node)
-  for child in node:iter_children() do
-    if child:type() == ":" or child:child_count() > 0 and has_colon(child) then
-      return true
-    end
+-- One string of a template, of the lines from FIRST_ROW on.
+local function paint_string(inline, template, state, is_extended, first_row)
+  local text, i = inline.text, template.first
+
+  if template.after == "argument" then
+    state = START
+  elseif template.after == "macro" and state ~= STRING then
+    -- Nothing separates what a macro makes from the string after it, so a letter there starts a new word:
+    -- LOCK_PREFIX "addl %1, %0". Anything else goes on with the instruction: INSN " %1, %0".
+    state = text:find("^%a", i) and START or OPERANDS
   end
 
-  return false
-end
+  while i <= template.last do
+    local stop = math.min(text:find("[\\\n]", i) or math.huge, template.last + 1)
 
-local function walk(node, state, tmpl)
-  for child in node:iter_children() do
-    local kind = child:type()
-    local sr, sc, er, ec = child:range()
+    if stop > i then
+      local row, column = inline.position(i)
 
-    -- An ERROR that swallowed the operand ":" pulls the strings after it, constraints and clobbers, into the template.
-    if sr > bot_row or kind == "ERROR" and has_colon(child) then
-      return state
-    elseif kind == "string_literal" then
-      state = walk(child, state, tmpl)
-    elseif kind == "string_content" then
-      for row = sr, er do
-        local line = line_at(row)
-        local s, e = row == sr and sc or 0, math.min(row == er and ec or #line, #line)
+      row = first_row + row - 1
+      state = template_text(
+        line_at(row),
+        column,
+        column + stop - i - 1,
+        state,
+        is_extended,
+        row >= top_row and row <= bot_row and row_marks(row) or nil
+      )
+    end
 
-        state = template_text(line, s + 1, e, state, tmpl, row >= top_row and row_marks(row) or nil)
-      end
-    elseif kind == "escape_sequence" then
-      state = template_escape(line_at(sr):sub(sc + 1, sc + 2), state)
-    elseif kind == "identifier" then
-      state = OPERANDS
+    if text:sub(stop, stop) == "\n" then
+      state, i = state == STRING and STRING or START, stop + 1
+    else
+      state, i = template_escape(text:sub(stop, stop + 1), state), stop + 2
     end
   end
 
   return state
 end
 
+-- The row above the window, down from FIRST, where a statement that reaches into view cannot have started yet: one that
+-- ends a statement or a block, or starts with a number, or with a name, a brace or a #define in its first column.
+local function row_before_statement(first)
+  local row = top_row
+
+  while row > first and top_row - row < MAX_STATEMENT_LINES do
+    local line = line_at(row)
+    local starts_anew = line:find("^[%a_{}]") or line:find("^#%s*define") or line:find("^%s*%d")
+
+    if starts_anew or (row < top_row and line:find("[;{}],?%s*\\?%s*$")) then
+      break
+    end
+
+    row = row - 1
+  end
+
+  return row
+end
+
+-- The templates in view between two rows. They come from the text: tree-sitter knows no asm_inline, which is a macro,
+-- and no template with a macro call in it.
+local function paint_templates(first, last)
+  local from = math.max(first, row_before_statement(first))
+  local inline
+  local below, is_cut = 0, true
+
+  -- What follows a template says how % reads in it: a statement that the window cuts off is read to its end.
+  while is_cut and below <= MAX_STATEMENT_LINES do
+    local stop = math.min(last, bot_row + below) + 1
+    local text = api.nvim_buf_get_lines(cur_buf, from, stop, false)
+
+    inline = inline_templates.statements(text)
+
+    local final = inline.statements[#inline.statements]
+
+    is_cut = final ~= nil and not final.is_closed and #text == stop - from and stop <= last
+    below = math.max(below * 2, LINES_BELOW)
+  end
+
+  for _, statement in ipairs(inline.statements) do
+    local state = START
+
+    for _, template in ipairs(statement.templates) do
+      state = paint_string(inline, template, state, statement.is_extended, from)
+    end
+  end
+end
+
+-- Assembler as it stands, outside an assembler file, between two rows in view.
+local function paint_assembler(first, last)
+  local lines_there = api.nvim_buf_get_lines(cur_buf, first, math.min(last, bot_row) + 1, false)
+
+  for i, line in ipairs(source_text.without_comments(lines_there)) do
+    local row = first + i - 1
+
+    if row >= top_row and not line:find("^%s*#") then
+      scan(line, 1, #line, START, false, false, row_marks(row))
+    end
+  end
+end
+
+local macro_blocks = {} -- [buf] = { tick, blocks }
+
+-- The .macro blocks of a C file. Most have none: those are read once, and again when a .macro comes into view.
+local function blocks_of(buf)
+  local tick, known = api.nvim_buf_get_changedtick(buf), macro_blocks[buf]
+
+  if known and known.tick ~= tick and #known.blocks == 0 then
+    local in_view = table.concat(api.nvim_buf_get_lines(buf, top_row, bot_row + 1, false), "\n")
+
+    if not in_view:find(".macro", 1, true) then
+      known.tick = tick
+    end
+  end
+
+  if not known or known.tick ~= tick then
+    known = { tick = tick, blocks = source_text.macro_blocks(api.nvim_buf_get_lines(buf, 0, -1, false)) }
+    macro_blocks[buf] = known
+  end
+
+  return known.blocks
+end
+
+-- CUDA's inline assembly is PTX in device code, the host's assembly in host code: the same scan reads both.
+local C_LANGUAGES = { c = true, cpp = true, cuda = true, objc = true }
+
+-- The assembler in view: a C file's templates and .macro blocks, and what another language holds of C and assembler,
+-- as Markdown's fenced blocks.
 local function collect(ltree)
   local lang = ltree:lang()
-  -- CUDA's inline assembly is PTX in device code, the host's assembly in host code: the same scan reads both.
-  local q = (lang == "c" or lang == "cpp" or lang == "cuda") and query(lang, "(gnu_asm_expression) @asm")
 
-  if q then
-    local regions = ltree:included_regions()
+  if lang ~= "asm" and not C_LANGUAGES[lang] then
+    for _, child in pairs(ltree:children()) do
+      collect(child)
+    end
 
-    for i, tree in pairs(ltree:trees()) do
-      local region = regions[i] or {}
-      local first, last = region[1], region[#region]
+    return
+  end
 
-      if not first or #first < 6 or first[1] <= bot_row and last[4] >= top_row then
-        for _, node in q:iter_captures(tree:root(), cur_buf, top_row, bot_row + 1) do
-          local code = node:field("assembly_code")[1]
+  local paint = lang == "asm" and paint_assembler or paint_templates
+  local regions = ltree:included_regions()
 
-          if code then
-            walk(code, START, node:field("output_operands")[1] ~= nil)
-          end
+  for i in pairs(ltree:trees()) do
+    local region = regions[i] or {}
+    local first, last = region[1], region[#region]
+
+    if first and #first == 6 then
+      if first[1] <= bot_row and last[4] >= top_row then
+        paint(first[1], last[4])
+      end
+    else
+      paint(0, math.huge)
+      for _, block in ipairs(blocks_of(cur_buf)) do
+        if block[1] <= bot_row + 1 and block[2] > top_row then
+          paint_assembler(block[1] - 1, block[2] - 1)
         end
       end
     end
   end
-
-  for _, child in pairs(ltree:children()) do
-    collect(child)
-  end
 end
+
+local opts = { ephemeral = true, strict = false }
 
 local function on_win(_, win, buf, top, bot)
   local highlighter = ts.highlighter.active[buf]
@@ -397,6 +467,7 @@ local function on_win(_, win, buf, top, bot)
   cur_win, cur_buf, top_row, bot_row = win, buf, top, bot
   marks, lines = {}, {}
   asm_file = parser:lang() == "asm"
+  opts.priority = asm_file and FILE_PRIORITY or TEMPLATE_PRIORITY
   if not asm_file then
     collect(parser)
 
@@ -434,8 +505,6 @@ local function on_win(_, win, buf, top, bot)
   return true
 end
 
-local opts = { ephemeral = true, strict = false, priority = vim.hl.priorities.treesitter + 1 }
-
 local function on_line(_, win, buf, row)
   if win ~= cur_win or buf ~= cur_buf then
     return
@@ -463,11 +532,15 @@ local function on_line(_, win, buf, row)
 end
 
 function M.setup()
+  api.nvim_create_autocmd("BufWipeout", {
+    group = api.nvim_create_augroup("assembly_syntax_highlighting", { clear = true }),
+    callback = function(args)
+      macro_blocks[args.buf] = nil
+    end,
+  })
+
   api.nvim_set_decoration_provider(ns, { on_win = on_win, on_line = on_line })
 end
-
--- macro_highlight runs the same template scan on the asm strings of the #define bodies it repaints.
-M.START, M.OPERANDS, M.template_text, M.template_escape = START, OPERANDS, template_text, template_escape
 
 -- For tests: the groups one line of assembly gets, { start, end, group } each (0-based start, exclusive end).
 function M._scan_line(line, inline_template)

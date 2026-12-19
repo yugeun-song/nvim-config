@@ -54,10 +54,19 @@ local function c_family()
   end
 
   if status.parser("asm") then
-    status.available("Assembly highlighting, inline asm and PTX in C/C++/CUDA, gd in assembler")
+    status.available("Assembly highlighting, inline asm and PTX in C/C++/CUDA")
   else
     status.blocked("Assembly highlighting", "no tree-sitter parser for asm", { ":TSInstall asm" })
   end
+
+  -- Each one found adds its answers; the buffer and its tags need none.
+  local sources = { "the buffer", "tags" }
+
+  for _, program in ipairs({ "clangd", "cscope", "global", "rg" }) do
+    sources[#sources + 1] = status.find(program) and program or nil
+  end
+
+  status.available("gd, gr and K in assembler and inline assembly", table.concat(sources, ", "))
 
   if not status.WINDOWS then
     status.unsupported("MSVC environment and Visual Studio compile databases", "they are Visual Studio's")

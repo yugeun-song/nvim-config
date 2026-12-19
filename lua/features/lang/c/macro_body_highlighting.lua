@@ -319,12 +319,11 @@ local function add(rows, row, s, e, hl)
   end
 end
 
-local asm_ok, asm = pcall(require, "features.lang.asm.syntax_highlighting")
 local asm_words = { asm = true, __asm__ = true, __asm = true }
 local asm_quals = { volatile = true, __volatile__ = true, inline = true, __inline__ = true, ["goto"] = true }
 
--- A template is what asm_highlight reads from the parse tree: depth-0 strings and identifiers before ":" or ")".
--- A template that is not plain (a macro call, #x) is what breaks the parse.
+-- The templates: what stands between an asm statement's "(" and its first ":" or its ")". One that is not plain (a
+-- macro call, #x) is what breaks the parse.
 local function templates(text, kinds, ss, es, n)
   local found, k = {}, 1
 
@@ -337,7 +336,7 @@ local function templates(text, kinds, ss, es, n)
       end
 
       if j <= n and sub(text, ss[j], es[j]) == "(" then
-        local toks, depth, tmpl, plain, strings = {}, 0, false, true, false
+        local depth, plain, strings = 0, true, false
         local first = j + 1
 
         j = first
@@ -345,14 +344,12 @@ local function templates(text, kinds, ss, es, n)
           local t = sub(text, ss[j], es[j])
 
           if depth == 0 and (t == ")" or t == ":") then
-            tmpl = t == ":"
             break
           elseif t == "(" then
             depth, plain = depth + 1, false
           elseif t == ")" then
             depth = depth - 1
           elseif depth == 0 and (kinds[j] == "s" or not kinds[j] and find(t, "^[%a_$\128-\255]")) then
-            toks[#toks + 1] = j
             strings = strings or kinds[j] == "s"
           elseif depth == 0 and t ~= "\\" and not find(t, "^/[/*]") then
             plain = false
@@ -361,7 +358,7 @@ local function templates(text, kinds, ss, es, n)
           j = j + 1
         end
 
-        found[#found + 1] = { tmpl = tmpl, toks = toks, first = first, last = j - 1, plain = plain and strings }
+        found[#found + 1] = { first = first, last = j - 1, plain = plain and strings }
       end
 
       k = j
@@ -371,60 +368,6 @@ local function templates(text, kinds, ss, es, n)
   end
 
   return found
-end
-
-local function scan_templates(text, kinds, ss, es, raw, tmpls, starts, sc, from, rows)
-  if not asm_ok then
-    return
-  end
-
-  local r = 1
-
-  for _, t in ipairs(tmpls) do
-    local state = asm.START
-
-    for _, k in ipairs(t.toks) do
-      if not kinds[k] then
-        state = asm.OPERANDS
-      elseif not (raw and find(text, '^[LuU8]*R"', ss[k])) then
-        local q = find(text, '"', ss[k], true)
-        local last = byte(text, es[k]) == 34 and es[k] > q and es[k] - 1 or es[k]
-        local a = q + 1
-
-        while a <= last do
-          local b = find(text, "\\", a, true)
-          local stop = b and b <= last and b or last + 1
-
-          if stop > a then
-            while starts[r + 1] and starts[r + 1] <= a do
-              r = r + 1
-            end
-
-            local out = a >= from and rows[r - 1] and {} or nil
-
-            state = asm.template_text(text, a, stop - 1, state, t.tmpl, out)
-            if out and #out > 0 then
-              local base = starts[r] - 1 - (r == 1 and sc or 0)
-              local list = rows[r - 1]
-              local dst = list.asm or {}
-
-              list.asm = dst
-              for m = 1, #out, 3 do
-                dst[#dst + 1], dst[#dst + 2], dst[#dst + 3] = out[m] - base, out[m + 1] - base, out[m + 2]
-              end
-            end
-          end
-
-          if stop <= last then
-            state = asm.template_escape(sub(text, stop, stop + 1), state)
-            a = escape_end(text, stop) + 1
-          else
-            a = stop
-          end
-        end
-      end
-    end
-  end
 end
 
 local function blank_template(seg)
@@ -742,8 +685,6 @@ local function compute(buf, ltree, lang, tree, region, lines, text, under)
     paint_lexer(text, kinds, hls, ss, es, n, raw, lang, under, starts, sc, from, rows)
   end
 
-  scan_templates(text, kinds, ss, es, raw, tmpls, starts, sc, from, rows)
-
   return rows
 end
 
@@ -986,7 +927,6 @@ end
 -- Layers by priority, not an hl_group array: 0.12 stacks arrays in opposite orders for ephemeral and stored marks.
 local plain_opts = { ephemeral = true, strict = false, priority = vim.hl.priorities.treesitter + 2, hl_group = PLAIN }
 local opts = { ephemeral = true, strict = false, priority = vim.hl.priorities.treesitter + 3 }
-local asm_opts = { ephemeral = true, strict = false, priority = vim.hl.priorities.treesitter + 4 }
 
 local function on_line(_, win, buf, row)
   if win ~= cur_win or buf ~= cur_buf then
@@ -1010,13 +950,6 @@ local function on_line(_, win, buf, row)
     for k = 3, #list, 3 do
       opts.end_col, opts.hl_group = list[k + 1], list[k + 2]
       api.nvim_buf_set_extmark(buf, ns, row, list[k], opts)
-    end
-
-    local tokens = list.asm
-
-    for k = 1, tokens and #tokens or 0, 3 do
-      asm_opts.end_col, asm_opts.hl_group = tokens[k + 1], tokens[k + 2]
-      api.nvim_buf_set_extmark(buf, ns, row, tokens[k], asm_opts)
     end
   end
 end
