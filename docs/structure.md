@@ -25,8 +25,8 @@ nvim-config/
 │   │   ├── ui/                  statusline, notifications, dashboard, search count, keystroke display, Neovide,
 │   │   │                        ANSI colours
 │   │   ├── editor/              explorer, pickers, Trouble, Open Folder, reload, Korean input, key cheat sheet
-│   │   ├── lang/                one file per language: c, asm, cuda, lisp, haskell, lean, python, elixir, rust,
-│   │   │                        typescript, csharp, markdown
+│   │   ├── lang/                one file per language: c, asm, cuda, lisp (with Racket), ruby, haskell, lean, python,
+│   │   │                        elixir, rust, typescript, csharp, markdown
 │   │   ├── lsp/                 servers only for buffers with a file, attach rules, line diagnostics, the
 │   │   │                        remaining Mason packages
 │   │   ├── dap/                 core (nvim-dap, gdb, LLDB, panels), linux_kernel
@@ -35,7 +35,7 @@ nvim-config/
 │   └── features/                the configuration's own code, in the same categories and under the same names
 │       ├── ui/ editor/ lang/ lsp/ dap/ util/
 │       └── <category>/health.lua   :checkhealth features.<category>
-├── after/ftplugin/              lisp.lua, racket.lua, ruby.lua, man.lua
+├── after/ftplugin/              lean.lua, lisp.lua, racket.lua, ruby.lua, man.lua
 ├── after/queries/asm/           injections.scm: C in .S/.s directives
 ├── queries/asm/                 highlights.scm
 ├── colors/                      spaceduck-remix.lua
@@ -44,7 +44,7 @@ nvim-config/
 ├── scripts/                     check_repository.lua, update_credits.lua, reset_to_fresh_clone.lua, open-at.lua,
 │                                wsl.lua, alive_lsp_over_stdio.lisp
 ├── tests/                       containers/ (by hand, Linux host), managed_paths/, msvc_compile_database/,
-│                                windows_ime_helper/, windows_wsl_bridge/, focus_events/
+│                                windows_ime_helper/, windows_wsl_bridge/, focus_events/, config_fuzz/
 └── docs/                        this documentation; docs/features/ has one page per category, agent-guide.md the
                                  agents' guide to this repository, agent-rules.md the rules that the author's repositories share
 ```
@@ -74,11 +74,12 @@ A spec and its code share a path: `lua/plugins/<category>/<name>.lua` has its co
 |---|---|
 | `plugins/ui/statusline.lua` | `features/ui/statusline.lua` |
 | `plugins/editor/korean_input.lua` | `features/editor/korean_input/` (`init.lua`, `backends.lua`, `indicator.lua`) |
-| `plugins/lang/c.lua` | `features/lang/c/` (indentation, coding style, `#include` gf, clangd, all `#if` branches, macro bodies, MSVC) |
+| `plugins/lang/c.lua` | `features/lang/c/` (indentation, coding style, `#include` gf, clangd, compile databases, cscope, all `#if` branches, macro bodies, MSVC) |
+| `plugins/lang/asm.lua` | `features/lang/asm/` (colours; `gd`, `gr` and `K` in assembler and inline assembly; the second clangd) |
 | `plugins/dap/core.lua` | `features/dap/core/` (`init.lua`, `sessions/`, `panels/`) |
 | `plugins/util/managed_paths.lua` | `features/util/managed_paths.lua` |
 
-Code that no single spec owns sits in its category under its own name: `features/util/storage.lua` (the configuration's own files), `features/util/path_variable.lua`, `edit_file.lua`, `buffer_by_name.lua` and `telescope_exact.lua` (PATH, opening and finding files by their exact name, in pickers too), `features/util/windows/` (Windows only), `features/ui/terminal_background.lua` (started by `init.lua`).
+Code that no single spec owns sits in its category under its own name: `features/util/storage.lua` (the configuration's own files), `features/util/path_variable.lua`, `edit_file.lua`, `buffer_by_name.lua` and `telescope_exact.lua` (PATH, opening and finding files by their exact name, in pickers too), `features/util/upward_file.lua` and `uri.lua` (what Neovim 0.12 and 0.13 do or name differently), `features/util/windows/` (Windows only), `features/ui/terminal_background.lua` (started by `init.lua`).
 
 ## Why this layout
 
@@ -99,6 +100,6 @@ What the configuration writes for itself lives in one directory, `nvim-config`, 
 - Which trigger:
   1. **At start**: what the first screen shows, what the first key needs (keys typed during startup run before `VeryLazy`), or what must see an earlier event. Example: the Korean langmap.
   2. **A precise trigger** (`ft`, `cmd`, `keys`, events such as `LazyFile`, `DiagnosticChanged`): the default, for whatever only some sessions or actions use.
-  3. **`VeryLazy`**: only what every session runs unasked while neither the first screen nor the first key needs it: Discord presence, the statusline's IME marks, the language servers and gitsigns (`lua/plugins/util/after_first_screen.lua`; a C file's first screen 91 to 63 ms).
+  3. **`VeryLazy`**: only what every session runs unasked while neither the first screen nor the first key needs it: Discord presence, the statusline's IME marks, the language servers and gitsigns when Neovim starts with a file (`lua/plugins/util/after_first_screen.lua`; a C file's first screen 91 to 63 ms). Started without one they wait for the first file instead.
 - The exception is markview.nvim (`lazy = false`): its README asks not to lazy-load it, since it defers its own work and lazy-loading slows the first preview. neov-ime.nvim also loads at start, and only under Neovide (`cond`).
 - Windows-only work is behind `has("win32")` and costs Linux and macOS nothing: a Windows-only spec is not added to the list elsewhere ([Windows platform](features/util.md#windows-platform)).

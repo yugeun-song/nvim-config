@@ -27,11 +27,11 @@ Options, motions, the file explorer, formatting, linting, following changes on d
 
 clang-format takes a `.clang-format` or `_clang-format` found upward; without one, the [C coding style](lang.md#c-and-c) in C, C++ and CUDA, and its own defaults (LLVM) in Objective-C. yamllint takes the nearest `.yamllint`, `.yamllint.yaml` or `.yamllint.yml`, else `$YAMLLINT_CONFIG_FILE` or `~/.config/yamllint/config`, else `relaxed` without line length. Formatters for other languages are in [languages](lang.md).
 
-On Windows, a linter, or a formatter that starts through `cmd.exe`, is not run for a file whose path holds `& | % ^ < > "`; Mason's programs start without `cmd.exe` ([why](util.md#no-cmdexe-between-neovim-and-a-tool)).
+On Windows, a linter, or a formatter that starts through `cmd.exe`, is not run for a file whose path or folder holds `& | % ^ < > ! "` or a line break; Mason's programs start without `cmd.exe` ([why](util.md#no-cmdexe-between-neovim-and-a-tool)).
 
 ### Changes on disk
 
-Every 2 s while Neovim has focus, and on `BufEnter` and `CursorHold`, buffers that reload without a question reload in Normal mode with a notification. A buffer that would ask or pause (unsaved changes, a new or deleted file, `noautoread`) waits for `FocusGained` or `:checktime`. Snacks' `bigfile` buffers are not polled. An open mini.files re-reads a directory it shows when that changes on disk, unless it holds edits not yet synchronized. `:FsRefresh` (`<leader>uR`) also re-scans every snacks explorer.
+Every 2 s while Neovim has focus, and on `BufEnter` and `CursorHold`, buffers that reload without a question reload in Normal mode with a notification. A buffer that would ask or pause (unsaved changes, a new or deleted file, `noautoread`) waits for `FocusGained` or `:checktime`. Snacks' `bigfile` buffers are not polled. From Neovim 0.13 on its own file watchers reload such a buffer within a moment, in Insert mode too; the poll then covers file systems that report no changes. An open mini.files re-reads a directory it shows when that changes on disk, unless it holds edits not yet synchronized. `:FsRefresh` (`<leader>uR`) also re-scans every snacks explorer.
 
 ### Open Folder
 
