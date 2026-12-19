@@ -14,6 +14,8 @@ local INDEX_FILES = {
   "cscope.out",
   "cscope.in.out",
   "cscope.po.out",
+  "cscope.out.in",
+  "cscope.out.po",
   "cscope.files",
   "GTAGS",
   "GRTAGS",

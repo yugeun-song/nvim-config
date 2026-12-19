@@ -116,30 +116,14 @@ function M.search(_, pattern, ctx, done)
   end
 
   local cache, entries = {}, {}
-  local cwd = vim.fn.getcwd()
-  local tag_files = vim.api.nvim_buf_call(ctx.buf, vim.fn.tagfiles)
-  local tags_dir = tag_files[1] and vim.fs.dirname(vim.fn.fnamemodify(tag_files[1], ":p")) or nil
 
   for i = 1, math.min(#tags, search_job.MAX_RESULTS) do
     local tag = tags[i]
     local raw = tag.filename
 
     if type(raw) == "string" and raw ~= "" and not is_unc(raw) then
-      local path
-
-      if vim.fn.isabsolutepath(raw) == 1 then
-        path = raw
-      else
-        local under_tags = tags_dir and vim.fs.joinpath(tags_dir, raw) or nil
-
-        if under_tags and not is_unc(under_tags) and vim.uv.fs_stat(under_tags) then
-          path = under_tags
-        else
-          path = vim.fs.joinpath(cwd, raw)
-        end
-      end
-
-      path = vim.fs.normalize(vim.fn.fnamemodify(path, ":p"), { expand_env = false })
+      -- taglist() names a file absolutely or from the working directory.
+      local path = vim.fs.normalize(vim.fn.fnamemodify(raw, ":p"), { expand_env = false })
 
       if not is_unc(path) then
         local lines = file_lines(cache, path)
