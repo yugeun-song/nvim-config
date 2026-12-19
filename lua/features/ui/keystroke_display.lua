@@ -658,6 +658,41 @@ local function on_key(_, typed)
   end)
 end
 
+-- From 0.13 on, vim.on_key() hears no key that getchar() or getcharstr() takes, and which-key and flash read theirs
+-- so. While ChKeys is on, what these two return is shown as well.
+local KEY_READERS = vim.fn.has("nvim-0.13") == 1 and { "getchar", "getcharstr" } or {}
+
+local original_readers = {}
+
+local function watch_key_readers()
+  for _, name in ipairs(KEY_READERS) do
+    if not original_readers[name] then
+      local read = vim.fn[name]
+
+      original_readers[name] = read
+      vim.fn[name] = function(...)
+        local key = read(...)
+        local typed = type(key) == "number" and (key > 0 and vim.fn.nr2char(key) or "") or key
+
+        -- With 1 they only look whether a key waits; a macro's keys were not typed.
+        if (...) ~= 1 and vim.fn.reg_executing() == "" then
+          on_key(nil, typed)
+        end
+
+        return key
+      end
+    end
+  end
+end
+
+local function leave_key_readers()
+  for name, read in pairs(original_readers) do
+    vim.fn[name] = read
+  end
+
+  original_readers = {}
+end
+
 local function get_fg(name)
   local ok, hl = pcall(vim.api.nvim_get_hl, 0, { name = name, link = false })
 
@@ -695,11 +730,13 @@ end
 function M.enable()
   config.enabled = true
   vim.on_key(on_key, state.ns)
+  watch_key_readers()
 end
 
 function M.disable()
   config.enabled = false
   vim.on_key(nil, state.ns)
+  leave_key_readers()
   M._wipe()
 end
 
@@ -723,7 +760,7 @@ function M.setup(opts)
   state.ns = vim.api.nvim_create_namespace("keystroke_display")
   setup_highlights()
   if config.enabled then
-    vim.on_key(on_key, state.ns)
+    M.enable()
   end
 
   vim.api.nvim_create_autocmd("ColorScheme", {
