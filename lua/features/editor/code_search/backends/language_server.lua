@@ -42,7 +42,7 @@ local function entries_of(symbols, encoding)
     if uri then
       local range = location.range or location.targetSelectionRange
       local start = range and range.start or { line = 0, character = 0 }
-      local filename = vim.uri_to_fname(uri)
+      local filename = require("features.util.uri").to_fname(uri)
       local container = symbol.containerName and symbol.containerName ~= "" and " in " .. symbol.containerName or ""
 
       entries[#entries + 1] = {

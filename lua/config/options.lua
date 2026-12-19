@@ -1,11 +1,11 @@
 local opt = vim.opt
 
-opt.number = true
-opt.relativenumber = false
-opt.modeline = false
+vim.o.number = true
+vim.o.relativenumber = false
+vim.o.modeline = false
 opt.whichwrap:append("h,l,<,>,[,]")
-opt.tags = "./tags;"
-opt.swapfile = false
+vim.o.tags = "./tags;"
+vim.o.swapfile = false
 opt.spelllang = { "en", "cjk" }
 -- UTF-8 and LF for a new file on every system (Windows' default is CRLF); a file read keeps its encoding and line
 -- ends, and a project .editorconfig wins. Only a new file that Windows programs alone read gets CRLF: cmd.exe misreads

@@ -157,9 +157,9 @@ local function indents_with_tabs(buf)
   return tabs > spaces
 end
 
--- Called from FileType, so vim.opt_local is that buffer and its window.
+-- Called from FileType, so the window's option belongs to that buffer.
 function M.apply(buf)
-  local opt = vim.opt_local
+  local opt = vim.bo[buf]
   local style = clang_format_indent(vim.api.nvim_buf_get_name(buf))
 
   if style then
@@ -179,7 +179,7 @@ function M.apply(buf)
     opt.expandtab = true
   end
 
-  opt.list = true
+  vim.wo[0][0].list = true
   vim.b[buf].autoformat = false
 end
 

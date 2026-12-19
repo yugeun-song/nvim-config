@@ -58,7 +58,7 @@ local function lsp_include(buf, done)
       if uri then
         local client = vim.lsp.get_client_by_id(id)
 
-        return finish(vim.uri_to_fname(uri), client and client.root_dir)
+        return finish(require("features.util.uri").to_fname(uri), client and client.root_dir)
       end
     end
 

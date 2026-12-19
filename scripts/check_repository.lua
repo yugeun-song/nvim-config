@@ -1,4 +1,5 @@
 local root = vim.fs.dirname(vim.fs.dirname(vim.fs.normalize(vim.fn.fnamemodify(arg[0], ":p"))))
+local to_fname = dofile(vim.fs.joinpath(root, "lua", "features", "util", "uri.lua")).to_fname
 local fix = vim.list_contains(arg, "--fix")
 local verbose = vim.list_contains(arg, "--verbose")
 local failed = false
@@ -277,7 +278,7 @@ local function luals()
   local found = {}
 
   for uri, items in pairs(decoded) do
-    local file = vim.fs.relpath(root, vim.uri_to_fname(uri)) or uri
+    local file = vim.fs.relpath(root, to_fname(uri)) or uri
 
     for _, item in ipairs(items) do
       found[#found + 1] = ("%s:%d [%s] %s"):format(file, item.range.start.line + 1, item.code, item.message)

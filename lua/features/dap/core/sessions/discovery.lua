@@ -41,6 +41,7 @@ function M.elf_arch(path)
   return EM_NAMES[em] or ("EM_" .. em), em
 end
 
+---@return integer
 local function uint(str, pos, len, little)
   local v = 0
 

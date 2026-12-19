@@ -30,6 +30,19 @@ local PANELS = {
 -- An LLDB session gets only the panels that speak plain DAP.
 local LLDB_PANELS = { registers = true, memory = true }
 
+-- A window's width and height, nil for the one to keep. Neovim 0.13 sets both with one call and deprecates 0.12's two.
+local function set_size(win, width, height)
+  if vim.api.nvim_win_resize then
+    pcall(vim.api.nvim_win_resize, win, width or -1, height or -1, {})
+  elseif width then
+    ---@diagnostic disable-next-line: deprecated
+    pcall(vim.api.nvim_win_set_width, win, width)
+  else
+    ---@diagnostic disable-next-line: deprecated
+    pcall(vim.api.nvim_win_set_height, win, height)
+  end
+end
+
 local function ring()
   local ok, dap = pcall(require, "dap")
   local session = ok and dap.session() or nil
@@ -244,7 +257,7 @@ local function distribute()
       rows = MIN_PANEL_ROWS
     end
 
-    pcall(vim.api.nvim_win_set_height, list[i], rows)
+    set_size(list[i], nil, rows)
     used = used + rows
   end
 end
@@ -468,7 +481,7 @@ function M.resize()
   local win = panel.win(slot(1))
 
   if win then
-    pcall(vim.api.nvim_win_set_width, win, M.sidebar_size())
+    set_size(win, M.sidebar_size(), nil)
   end
 
   distribute()

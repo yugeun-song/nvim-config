@@ -677,7 +677,7 @@ local function track(buf, client)
     return
   end
 
-  local uri = vim.uri_from_bufnr(buf)
+  local uri = require("features.util.uri").from_buf(buf)
   local st = {
     buf = buf,
     uri = uri,

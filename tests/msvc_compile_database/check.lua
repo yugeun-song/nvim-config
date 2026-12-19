@@ -69,6 +69,7 @@ local function write(path, lines)
 end
 
 local clangd_command = require("features.lang.c.msvc_toolchain.clangd_command")
+local uri = require("features.util.uri")
 local split = clangd_command.split
 
 -- Each of these is split the same way by clangd 21 and 22 (their --check --log=verbose prints the command).
@@ -586,7 +587,7 @@ else
     before_init = clangd_setup.with_native_build_commands(nil),
     handlers = {
       ["textDocument/publishDiagnostics"] = function(_, result)
-        published[vim.fs.normalize(vim.uri_to_fname(result.uri)):lower()] = result.diagnostics
+        published[vim.fs.normalize(uri.to_fname(result.uri)):lower()] = result.diagnostics
       end,
       ["$/progress"] = function(_, result)
         indexed = indexed or (result.token == "backgroundIndexProgress" and result.value.kind == "end")
@@ -622,7 +623,7 @@ else
     )
 
     local symbols = native_client:request_sync("textDocument/documentSymbol", {
-      textDocument = { uri = vim.uri_from_fname(program.source) },
+      textDocument = { uri = uri.from_fname(program.source) },
     }, 20000, buffers[i])
 
     for _, test in ipairs(program.tests) do
@@ -640,13 +641,13 @@ else
       local reached = false
       local answer = called
         and native_client:request_sync("textDocument/references", {
-          textDocument = { uri = vim.uri_from_fname(program.source) },
+          textDocument = { uri = uri.from_fname(program.source) },
           position = called.selectionRange.start,
           context = { includeDeclaration = false },
         }, 20000, buffers[i])
 
       for _, location in ipairs(answer and answer.result or {}) do
-        reached = reached or vim.fs.normalize(vim.uri_to_fname(location.uri)):lower() == test:lower()
+        reached = reached or vim.fs.normalize(uri.to_fname(location.uri)):lower() == test:lower()
       end
 
       check(
