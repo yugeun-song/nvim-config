@@ -149,7 +149,7 @@ Search by a typed pattern instead of the word under the cursor (`code_search/`).
 
 | Buffer | Tools |
 |---|---|
-| C, C++, CUDA, assembly (`.S` `.s` `.asm`), linker scripts, headers | clangd, cscope (nearest `cscope.out`), ctags (`'tags'`), gtags (`global -p`), ripgrep |
+| C, C++, CUDA, assembly (`.S` `.s` `.asm`), linker scripts, headers | clangd, cscope (nearest `cscope.out`), ctags (`'tags'`), gtags (nearest `GTAGS`), ripgrep |
 | Other files | attached language servers that answer workspace symbols, by name; ripgrep |
 | No file | ripgrep from the working directory |
 

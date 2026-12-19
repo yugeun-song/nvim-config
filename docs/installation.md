@@ -75,6 +75,7 @@ A Mason package with no build for the machine is reported as not supported; the 
 - GHCup installs to `C:\ghcup\bin`, which joins PATH with the first Haskell buffer.
 - Not available: `:Man` highlighting, QEMU user mode, Linux kernels.
 - `nvim.exe` started outside a terminal opens in the console host with its own font: make Windows Terminal the default terminal application (Settings > System > For developers). `"font": { "size": 11, "cellWidth": "0.9ch" }` matches kitty's cells. Windows Terminal binds Ctrl+C and Ctrl+V to copy and paste; bind those actions to Ctrl+Shift+C and Ctrl+Shift+V, as kitty does, so `<C-v>` and `<C-c>` reach Neovim.
+- For startup and TUI responsiveness tuning (Defender exclusions with full paths, keyboard repeat, terminal settings and Neovide), see [Windows performance](windows-performance.md).
 
 ## WSL and SSH
 
