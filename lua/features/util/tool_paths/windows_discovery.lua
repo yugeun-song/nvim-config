@@ -177,16 +177,6 @@ local function missing_from_process(raw)
   return missing
 end
 
-local function system_powershell()
-  local root = vim.env.SystemRoot
-
-  if type(root) == "string" and root:match("^%a:[/\\]") and not root:find(":", 3, true) then
-    return vim.fs.joinpath(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-  end
-
-  return "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
-end
-
 ---@param names string[]
 ---@param cb fun(result: table?, err: string?)
 function M.run(names, cb)
@@ -195,7 +185,15 @@ function M.run(names, cb)
   end
 
   vim.system(
-    { system_powershell(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", SCRIPT },
+    {
+      require("features.util.windows.system32").powershell(),
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-Command",
+      SCRIPT,
+    },
     { text = true, timeout = 30000 },
     vim.schedule_wrap(function(res)
       local ok, raw = pcall(vim.json.decode, res.stdout or "")

@@ -153,11 +153,7 @@ local function changeable_folders()
     end
   end
 
-  local root = vim.env.SystemRoot
-  local powershell = (type(root) == "string" and root:match("^%a:[/\\]") and not root:find(":", 3, true))
-      and vim.fs.joinpath(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-    or "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
-
+  local powershell = require("features.util.windows.system32").powershell()
   local res = vim
     .system({ powershell, "-NoProfile", "-NonInteractive", "-Command", ACL_SCRIPT }, {
       text = true,

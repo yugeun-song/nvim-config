@@ -279,8 +279,7 @@ local RAISE = {
         return res.code == 0
       end
 
-      local powershell =
-        vim.fs.joinpath(vim.env.SystemRoot or "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+      local powershell = require("features.util.windows.system32").powershell()
 
       local script = ("$p = %d; for ($i = 0; $i -lt 4 -and $p -gt 1; $i++) { "):format(pid)
         .. "if ((New-Object -ComObject WScript.Shell).AppActivate($p)) { 'True'; break }; "

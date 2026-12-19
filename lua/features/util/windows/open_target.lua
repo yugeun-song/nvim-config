@@ -149,20 +149,10 @@ local function resolve(target)
   return real
 end
 
-local function system_powershell()
-  local root = vim.env.SystemRoot
-
-  if type(root) == "string" and root:match("^%a:[/\\]") and not root:find(":", 3, true) then
-    return vim.fs.joinpath(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-  end
-
-  return "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
-end
-
 -- The command and options vim.system() gets for a target, without starting it.
 function M.command(target)
   return {
-    system_powershell(),
+    require("features.util.windows.system32").powershell(),
     "-NoProfile",
     "-NonInteractive",
     "-Command",

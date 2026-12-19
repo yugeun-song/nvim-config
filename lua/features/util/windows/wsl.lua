@@ -107,7 +107,6 @@ local function ensure_registry_ffi()
       "int32_t RegEnumKeyExW(void *, uint32_t, uint16_t *, uint32_t *, uint32_t *, uint16_t *, uint32_t *, void *);",
       "int32_t RegQueryValueExW(void *, const uint16_t *, uint32_t *, uint32_t *, uint8_t *, uint32_t *);",
       "int32_t RegCloseKey(void *);",
-      "uint32_t GetSystemDirectoryW(uint16_t *, uint32_t);",
       "int MultiByteToWideChar(uint32_t, uint32_t, const char *, int, uint16_t *, int);",
       "int WideCharToMultiByte(uint32_t, uint32_t, const uint16_t *, int, char *, int, const char *, int *);",
     }) do
@@ -120,41 +119,12 @@ local function ensure_registry_ffi()
   return ffi, advapi32
 end
 
-local function system_directory()
-  local ok, dir = pcall(function()
-    local ffi = ensure_registry_ffi()
-    local buf = ffi.new("uint16_t[260]")
-    local len = ffi.C.GetSystemDirectoryW(buf, 260)
-
-    if len <= 0 or len >= 260 then
-      return nil
-    end
-
-    local out = ffi.new("char[?]", len * 4 + 1)
-    local n = ffi.C.WideCharToMultiByte(65001, 0, buf, len, out, len * 4 + 1, nil, nil)
-
-    return n > 0 and ffi.string(out, n) or nil
-  end)
-
-  if ok and type(dir) == "string" and dir ~= "" then
-    return dir
-  end
-
-  local root = vim.env.SystemRoot
-
-  if type(root) == "string" and root ~= "" then
-    return vim.fs.joinpath(root, "System32")
-  end
-
-  return "C:\\Windows\\System32"
-end
-
 function M.wsl_exe()
   if not WIN then
     return nil
   end
 
-  local exe = vim.fs.joinpath(system_directory(), "wsl.exe")
+  local exe = require("features.util.windows.system32").path("wsl.exe")
 
   return M.validate_local_exe(exe, "wsl.exe") and exe or nil
 end

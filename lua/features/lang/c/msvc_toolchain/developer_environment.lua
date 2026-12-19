@@ -255,16 +255,6 @@ local function vswhere()
   return vim.fs.joinpath(dir, "Microsoft Visual Studio", "Installer", "vswhere.exe")
 end
 
-local function system_cmd_exe()
-  local root = vim.env.SystemRoot
-
-  if is_local_drive_path(root) then
-    return vim.fs.joinpath(root, "System32", "cmd.exe")
-  end
-
-  return "C:\\Windows\\System32\\cmd.exe"
-end
-
 local function arch()
   local machine = (uv.os_uname().machine or ""):lower()
 
@@ -365,7 +355,9 @@ function M.capture(cb)
         "@set",
       }, script)
 
-      vim.system({ system_cmd_exe(), "/d", "/c", script }, { text = true }, function(dev)
+      local cmd = require("features.util.windows.system32").path("cmd.exe")
+
+      vim.system({ cmd, "/d", "/c", script }, { text = true }, function(dev)
         vim.schedule(function()
           os.remove(script)
 
