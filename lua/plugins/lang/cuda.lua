@@ -37,7 +37,7 @@ return {
         local init_options = opts.servers.clangd.init_options or {}
 
         -- Appended: tbl_deep_extend would replace the C style's flags (lua/plugins/lang/c.lua).
-        init_options.fallbackFlags = vim.iter({ init_options.fallbackFlags or {}, fallback }):flatten():totable()
+        init_options.fallbackFlags = vim.list_extend(vim.list_slice(init_options.fallbackFlags or {}), fallback)
         opts.servers.clangd.init_options = init_options
       end
 

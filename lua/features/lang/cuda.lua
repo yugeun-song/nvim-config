@@ -10,10 +10,14 @@
 --    for). They are dropped from CUDA files, and only they.
 -- 3. A CUDA file without a compile command gets the toolkit as clangd's fallback flags: clang looks for one only
 --    in a few fixed places (/usr/local/cuda, beside ptxas on PATH; on Windows only where CUDA 7 and 8 went).
+local compile_commands = require("features.lang.c.compile_commands")
+
 local M = {}
 
 local uv = vim.uv
-local WIN = vim.fn.has("win32") == 1
+
+-- Most databases hold no CUDA file at all; one that never names nvcc is not decoded.
+local NVCC_ENTRIES = { extensions = { "cu", "cuh" }, needle = "nvcc" }
 
 local function is_cuda(path)
   local lower = path:lower()
@@ -105,7 +109,7 @@ function M.filter(params)
 
     if LAUNCH_NOISE[d.code] and d.range then
       if not lines then
-        local fname = vim.uri_to_fname(params.uri)
+        local fname = require("features.util.uri").to_fname(params.uri)
         local bufnr = require("features.util.buffer_by_name").find(fname)
         local ok, text = pcall(vim.fn.readfile, fname)
 
@@ -120,47 +124,6 @@ function M.filter(params)
   end, params.diagnostics)
 
   return params
-end
-
--- A command string as a shell splits it: blanks separate, quotes group; a backslash escapes outside Windows,
--- where it is the path separator.
-local function split(cmd)
-  local args, cur, quote = {}, nil, nil
-  local i, n = 1, #cmd
-
-  while i <= n do
-    local c = cmd:sub(i, i)
-
-    if quote then
-      if c == quote then
-        quote = nil
-      elseif c == "\\" and not WIN and quote == '"' and i < n then
-        i = i + 1
-        cur = cur .. cmd:sub(i, i)
-      else
-        cur = cur .. c
-      end
-    elseif c:match("%s") then
-      if cur then
-        args[#args + 1], cur = cur, nil
-      end
-    elseif c == '"' or (c == "'" and not WIN) then
-      quote, cur = c, cur or ""
-    elseif c == "\\" and not WIN and i < n then
-      i = i + 1
-      cur = (cur or "") .. cmd:sub(i, i)
-    else
-      cur = (cur or "") .. c
-    end
-
-    i = i + 1
-  end
-
-  if cur then
-    args[#args + 1] = cur
-  end
-
-  return args
 end
 
 local function is_nvcc(prog)
@@ -259,7 +222,7 @@ local function translate(args, dir, out, state)
 
           if ok then
             state.depth = (state.depth or 0) + 1
-            translate(split(table.concat(text, " ")), dir, out, state)
+            translate(compile_commands.split(table.concat(text, " ")), dir, out, state)
             state.depth = state.depth - 1
           end
         end
@@ -284,7 +247,7 @@ local function translate(args, dir, out, state)
 end
 
 local function clang_command(entry)
-  local args = entry.arguments or split(entry.command or "")
+  local args = compile_commands.arguments(entry)
 
   if not is_nvcc(args[1]) then
     return nil
@@ -315,115 +278,6 @@ local function clang_command(entry)
   return out
 end
 
-local function key(path)
-  path = vim.fs.normalize(path)
-
-  return WIN and path:lower() or path
-end
-
--- Where clangd looks: compile_commands.json in each directory above the file, or in its build/.
-local function database_for(file)
-  for dir in vim.fs.parents(file) do
-    for _, sub in ipairs({ "", "build" }) do
-      local path = vim.fs.joinpath(dir, sub, "compile_commands.json")
-
-      if uv.fs_stat(path) then
-        return path
-      end
-    end
-  end
-end
-
--- Read and decoded in a worker thread, which hands back only the CUDA entries: a database of a few hundred MB
--- would otherwise hold the editor for seconds. Most databases hold no CUDA file at all; those are not decoded.
-local function read_cuda_entries(db, done)
-  -- Runs in the thread, where only vim.uv, vim.json and a few others exist.
-  ---@param path string
-  ---@return string
-  local function cuda_entries_as_json(path)
-    local ok, json = pcall(function()
-      local fd = assert(vim.uv.fs_open(path, "r", 438))
-      local st = vim.uv.fs_fstat(fd)
-      local text = st and vim.uv.fs_read(fd, st.size, 0) or ""
-
-      vim.uv.fs_close(fd)
-      if not text:find("nvcc", 1, true) then
-        return "[]"
-      end
-
-      local entries = {}
-
-      for _, e in ipairs(vim.json.decode(text)) do
-        local file = type(e) == "table" and e.file
-
-        if type(file) == "string" and (file:lower():find("%.cu$") or file:lower():find("%.cuh$")) then
-          entries[#entries + 1] = e
-        end
-      end
-
-      return vim.json.encode(entries)
-    end)
-
-    return ok and json or "[]"
-  end
-
-  local work = uv.new_work(cuda_entries_as_json, function(json)
-    vim.schedule(function()
-      local ok, entries = pcall(vim.json.decode, json)
-
-      done(ok and type(entries) == "table" and entries or {})
-    end)
-  end)
-
-  work:queue(db)
-end
-
-local loaded = {} -- database path -> { stamp, by_file } once read; { stamp, waiting } while being read
-
--- done(entry): file's entry in db, or nil.
-local function entry_for(db, file, done)
-  local st = uv.fs_stat(db)
-  local stamp = st and ("%d.%d:%d"):format(st.mtime.sec, st.mtime.nsec, st.size)
-  local cached = loaded[db]
-
-  local function answer()
-    done(cached.by_file[key(file)])
-  end
-
-  if cached and cached.stamp == stamp then
-    if cached.by_file then
-      return answer()
-    end
-
-    cached.waiting[#cached.waiting + 1] = answer
-
-    return
-  end
-
-  cached = { stamp = stamp, waiting = { answer } }
-  loaded[db] = cached
-  read_cuda_entries(db, function(entries)
-    local by_file = {}
-
-    for _, e in ipairs(entries) do
-      local abs = e.file
-
-      if not (abs:match("^/") or abs:match("^%a:[/\\]")) then
-        abs = vim.fs.joinpath(type(e.directory) == "string" and e.directory or "", abs)
-      end
-
-      by_file[key(abs)] = e
-    end
-
-    local waiting = cached.waiting
-
-    cached.by_file, cached.waiting = by_file, nil
-    for _, waiter in ipairs(waiting) do
-      waiter()
-    end
-  end)
-end
-
 -- On clangd attaching to a CUDA buffer: its nvcc command, if it has one, as clang's.
 function M.attach(client, bufnr)
   local file = vim.api.nvim_buf_get_name(bufnr)
@@ -432,13 +286,13 @@ function M.attach(client, bufnr)
     return
   end
 
-  local db = database_for(file)
+  local database = compile_commands.database_for(file)
 
-  if not db then
+  if not database then
     return
   end
 
-  entry_for(db, file, function(entry)
+  compile_commands.entry_for(database, file, NVCC_ENTRIES, function(entry)
     local command = entry and clang_command(entry)
 
     if not command or client:is_stopped() then
