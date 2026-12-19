@@ -284,10 +284,10 @@ function M.find_upward(start, names)
     return nil
   end
 
-  local found = vim.fs.find(names, { upward = true, path = dir, type = "file", limit = 1 })
+  local found = require("features.util.upward_file").nearest(names, dir)
 
-  if found and found[1] then
-    return found[1], vim.fs.dirname(found[1])
+  if found then
+    return found, vim.fs.dirname(found)
   end
 
   return nil

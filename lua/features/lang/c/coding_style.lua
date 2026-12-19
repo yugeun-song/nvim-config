@@ -56,7 +56,7 @@ local STYLE = table.concat({
 }, ", ")
 
 function M.clang_format_file(dir)
-  return vim.fs.find({ ".clang-format", "_clang-format" }, { upward = true, path = dir, type = "file" })[1]
+  return require("features.util.upward_file").nearest({ ".clang-format", "_clang-format" }, dir)
 end
 
 -- clang-format's --style for a buffer without a .clang-format, indented as the buffer is.

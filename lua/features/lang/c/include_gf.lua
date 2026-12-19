@@ -108,7 +108,7 @@ local function indexed_includes(buf, spelled)
     return found
   end
 
-  local db = vim.fs.find("cscope.out", { upward = true, path = dir })[1]
+  local db = require("features.util.upward_file").nearest("cscope.out", dir)
 
   if db and vim.fn.executable("cscope") == 1 then
     local base = vim.fs.dirname(db)
@@ -123,7 +123,7 @@ local function indexed_includes(buf, spelled)
   end
 
   -- Regular files only: a FIFO would never end.
-  local list = vim.fs.find("cscope.files", { upward = true, path = dir, type = "file" })[1]
+  local list = require("features.util.upward_file").nearest("cscope.files", dir)
   local fd = list and io.open(list, "rb")
 
   if not fd then

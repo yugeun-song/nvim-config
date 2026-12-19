@@ -107,13 +107,7 @@ local function clang_format_indent(bufname)
     return nil
   end
 
-  local files = vim.fs.find({ ".clang-format", "_clang-format" }, {
-    upward = true,
-    path = vim.fs.dirname(bufname),
-    type = "file",
-    limit = math.huge,
-  })
-
+  local files = require("features.util.upward_file").all({ ".clang-format", "_clang-format" }, vim.fs.dirname(bufname))
   local extension = bufname:match("%.(%w+)$")
   local layers = {}
 
