@@ -209,63 +209,12 @@ Cleanup:
     return ok;
 }
 
-_Success_(return != FALSE) static BOOL
-    ReadTokenAppContainerSid(_In_ HANDLE process, _Outptr_result_maybenull_ PTOKEN_APPCONTAINER_INFORMATION *infoOut,
-                             _Out_ DWORD *sizeOut)
-{
-    HANDLE token = NULL;
-    DWORD needed = 0;
-    PTOKEN_APPCONTAINER_INFORMATION info = NULL;
-    BOOL ok = FALSE;
-
-    *infoOut = NULL;
-    *sizeOut = 0;
-    if (!OpenProcessToken(process, TOKEN_QUERY, &token))
-    {
-        return FALSE;
-    }
-
-    GetTokenInformation(token, TokenAppContainerSid, NULL, 0, &needed);
-    if (needed == 0)
-    {
-        goto Cleanup;
-    }
-
-    info = calloc(1, needed);
-    if (info == NULL || !GetTokenInformation(token, TokenAppContainerSid, info, needed, &needed) ||
-        info->TokenAppContainer == NULL || !IsValidSid(info->TokenAppContainer))
-    {
-        goto Cleanup;
-    }
-
-    *infoOut = info;
-    *sizeOut = needed;
-    info = NULL;
-    ok = TRUE;
-
-Cleanup:
-    if (info != NULL)
-    {
-        SecureZeroMemory(info, needed);
-        free(info);
-        info = NULL;
-    }
-
-    CloseHandle(token);
-    token = NULL;
-    return ok;
-}
-
 static BOOL IsSameUserAndIntegrityProcess(_In_ HANDLE process)
 {
     PTOKEN_USER selfUser = NULL;
     PTOKEN_USER otherUser = NULL;
-    PTOKEN_APPCONTAINER_INFORMATION selfApp = NULL;
-    PTOKEN_APPCONTAINER_INFORMATION otherApp = NULL;
     DWORD selfSize = 0;
     DWORD otherSize = 0;
-    DWORD selfAppSize = 0;
-    DWORD otherAppSize = 0;
     DWORD selfRid = 0;
     DWORD otherRid = 0;
     BOOL selfAppContainer = TRUE;
@@ -280,33 +229,11 @@ static BOOL IsSameUserAndIntegrityProcess(_In_ HANDLE process)
     if (ReadTokenUser(GetCurrentProcess(), &selfUser, &selfSize) && selfUser != NULL &&
         ReadTokenUser(process, &otherUser, &otherSize) && otherUser != NULL &&
         ReadTokenIntegrityAndAppContainer(GetCurrentProcess(), &selfRid, &selfAppContainer) &&
-        ReadTokenIntegrityAndAppContainer(process, &otherRid, &otherAppContainer) &&
-        selfAppContainer == otherAppContainer && selfRid == otherRid &&
+        ReadTokenIntegrityAndAppContainer(process, &otherRid, &otherAppContainer) && !selfAppContainer &&
+        !otherAppContainer && selfRid >= SECURITY_MANDATORY_MEDIUM_RID && selfRid == otherRid &&
         EqualSid(selfUser->User.Sid, otherUser->User.Sid))
     {
-        if (!selfAppContainer)
-        {
-            same = TRUE;
-        }
-        else if (ReadTokenAppContainerSid(GetCurrentProcess(), &selfApp, &selfAppSize) && selfApp != NULL &&
-                 ReadTokenAppContainerSid(process, &otherApp, &otherAppSize) && otherApp != NULL)
-        {
-            same = EqualSid(selfApp->TokenAppContainer, otherApp->TokenAppContainer);
-        }
-    }
-
-    if (otherApp != NULL)
-    {
-        SecureZeroMemory(otherApp, otherAppSize);
-        free(otherApp);
-        otherApp = NULL;
-    }
-
-    if (selfApp != NULL)
-    {
-        SecureZeroMemory(selfApp, selfAppSize);
-        free(selfApp);
-        selfApp = NULL;
+        same = TRUE;
     }
 
     if (otherUser != NULL)
@@ -519,6 +446,7 @@ static BOOL ValidateLinuxDir(_In_opt_z_ const wchar_t *dir)
 static BOOL ValidateLinuxNvim(_In_opt_z_ const wchar_t *bin)
 {
     size_t len = 0;
+    const wchar_t *base = NULL;
 
     if (bin == NULL || bin[0] == L'\0' || HasControlChar(bin))
     {
@@ -531,25 +459,36 @@ static BOOL ValidateLinuxNvim(_In_opt_z_ const wchar_t *bin)
     }
 
     len = wcslen(bin);
-    if (len > MAX_LINUX_PATH_CHARS || bin[0] != L'/')
+    if (len > MAX_LINUX_PATH_CHARS || bin[0] != L'/' || wcsncmp(bin, L"/mnt/", 5) == 0)
     {
         return FALSE;
     }
 
     for (size_t i = 0; i < len; ++i)
     {
-        if (bin[i] == L' ' || bin[i] == L'\t')
+        wchar_t ch = bin[i];
+
+        if (ch == L' ' || ch == L'\t' || ch == L'"' || ch == L'\'' || ch == L'\\' || ch == L';' || ch == L'|' ||
+            ch == L'&' || ch == L'<' || ch == L'>' || ch == L'$' || ch == L'`')
         {
             return FALSE;
         }
     }
 
-    if (wcsstr(bin, L"/../") != NULL || (len >= 3 && wcscmp(bin + len - 3, L"/..") == 0))
+    if (wcsstr(bin, L"/../") != NULL || (len >= 3 && wcscmp(bin + len - 3, L"/..") == 0) ||
+        wcsstr(bin, L"/./") != NULL || (len >= 2 && wcscmp(bin + len - 2, L"/.") == 0))
     {
         return FALSE;
     }
 
-    return TRUE;
+    base = wcsrchr(bin, L'/');
+    if (base == NULL)
+    {
+        return FALSE;
+    }
+
+    ++base;
+    return wcscmp(base, L"nvim") == 0 || wcsncmp(base, L"nvim-", 5) == 0 || wcsncmp(base, L"nvim.", 5) == 0;
 }
 
 static BOOL ValidateLinuxArg(_In_opt_z_ const wchar_t *arg)
@@ -733,14 +672,30 @@ static BOOL EndsWithInsensitive(_In_z_ const wchar_t *text, _In_z_ const wchar_t
     return CompareStringOrdinal(text + textLen - suffixLen, -1, suffix, -1, TRUE) == CSTR_EQUAL;
 }
 
-static BOOL ValidateLocalFileOnDisk(_In_opt_z_ const wchar_t *path)
+_Success_(return != FALSE) static BOOL
+    ResolveValidatedLocalFile(_In_opt_z_ const wchar_t *path, _Out_writes_z_(finalCapacity) wchar_t *finalOut,
+                              _In_ DWORD finalCapacity, _Out_opt_ HANDLE *heldFileOut, _In_ DWORD desiredAccess,
+                              _In_ DWORD shareMode)
 {
     DWORD attributes = INVALID_FILE_ATTRIBUTES;
     HANDLE file = INVALID_HANDLE_VALUE;
     FILE_REMOTE_PROTOCOL_INFO remote;
+    wchar_t finalPath[MAX_WINDOWS_PATH_CHARS] = { 0 };
+    const wchar_t *resolved = NULL;
+    DWORD finalLen = 0;
     BOOL valid = FALSE;
 
     ZeroMemory(&remote, sizeof(remote));
+    if (finalOut != NULL && finalCapacity > 0)
+    {
+        finalOut[0] = L'\0';
+    }
+
+    if (heldFileOut != NULL)
+    {
+        *heldFileOut = INVALID_HANDLE_VALUE;
+    }
+
     if (path == NULL || !ValidateLocalWindowsPath(path) || !IsLocalDrivePath(path))
     {
         return FALSE;
@@ -752,39 +707,182 @@ static BOOL ValidateLocalFileOnDisk(_In_opt_z_ const wchar_t *path)
         return FALSE;
     }
 
-    file = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
-                       FILE_ATTRIBUTE_NORMAL, NULL);
+    file = CreateFileW(path, desiredAccess, shareMode, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (file == INVALID_HANDLE_VALUE)
     {
-        return FALSE;
+        goto Cleanup;
     }
 
-    if (!GetFileInformationByHandleEx(file, FileRemoteProtocolInfo, &remote, sizeof(remote)))
+    if (GetFileType(file) != FILE_TYPE_DISK ||
+        GetFileInformationByHandleEx(file, FileRemoteProtocolInfo, &remote, sizeof(remote)))
     {
-        valid = TRUE;
+        goto Cleanup;
     }
 
-    CloseHandle(file);
-    file = INVALID_HANDLE_VALUE;
+    finalLen = GetFinalPathNameByHandleW(file, finalPath, ARRAYSIZE(finalPath), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    if (finalLen == 0 || finalLen >= ARRAYSIZE(finalPath))
+    {
+        goto Cleanup;
+    }
+
+    resolved = finalPath;
+    if (wcsncmp(resolved, L"\\\\?\\", 4) == 0)
+    {
+        resolved += 4;
+    }
+
+    if (!ValidateLocalWindowsPath(resolved) || !IsLocalDrivePath(resolved))
+    {
+        goto Cleanup;
+    }
+
+    if (finalOut != NULL && FAILED(StringCchCopyW(finalOut, finalCapacity, resolved)))
+    {
+        goto Cleanup;
+    }
+
+    if (heldFileOut != NULL)
+    {
+        *heldFileOut = file;
+        file = INVALID_HANDLE_VALUE;
+    }
+
+    valid = TRUE;
+
+Cleanup:
+    if (file != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(file);
+        file = INVALID_HANDLE_VALUE;
+    }
+
+    if (!valid && finalOut != NULL && finalCapacity > 0)
+    {
+        SecureZeroMemory(finalOut, finalCapacity * sizeof(*finalOut));
+    }
+
+    SecureZeroMemory(&remote, sizeof(remote));
+    SecureZeroMemory(finalPath, sizeof(finalPath));
     return valid;
+}
+
+static BOOL ValidateLocalFileOnDisk(_In_opt_z_ const wchar_t *path)
+{
+    return ResolveValidatedLocalFile(path, NULL, 0, NULL, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+}
+
+static BOOL HasExpectedBasename(_In_z_ const wchar_t *path, _In_z_ const wchar_t *expectedBasename)
+{
+    const wchar_t *slash = wcsrchr(path, L'/');
+    const wchar_t *backslash = wcsrchr(path, L'\\');
+    const wchar_t *name = (slash > backslash) ? slash : backslash;
+
+    name = (name != NULL) ? name + 1 : path;
+    return CompareStringOrdinal(name, -1, expectedBasename, -1, TRUE) == CSTR_EQUAL;
 }
 
 static BOOL ValidateWindowsExeOnDisk(_In_opt_z_ const wchar_t *path, _In_z_ const wchar_t *expectedBasename)
 {
-    const wchar_t *slash = NULL;
-    const wchar_t *backslash = NULL;
-    const wchar_t *name = NULL;
+    wchar_t finalPath[MAX_WINDOWS_PATH_CHARS] = { 0 };
+    BOOL valid = FALSE;
 
-    if (path == NULL || !ValidateLocalFileOnDisk(path) || expectedBasename == NULL)
+    if (path == NULL || expectedBasename == NULL || !HasExpectedBasename(path, expectedBasename))
     {
         return FALSE;
     }
 
-    slash = wcsrchr(path, L'/');
-    backslash = wcsrchr(path, L'\\');
-    name = (slash > backslash) ? slash : backslash;
-    name = (name != NULL) ? name + 1 : path;
-    return CompareStringOrdinal(name, -1, expectedBasename, -1, TRUE) == CSTR_EQUAL;
+    if (ResolveValidatedLocalFile(path, finalPath, ARRAYSIZE(finalPath), NULL, 0,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE))
+    {
+        valid = HasExpectedBasename(finalPath, expectedBasename);
+    }
+
+    SecureZeroMemory(finalPath, sizeof(finalPath));
+    return valid;
+}
+
+// Opens and holds hostNvim shared for reading only, proving it resolves to a local nvim.exe and is the exact same
+// binary on disk as the calling parent nvim.exe process (eliminating arbitrary-binary spoofing and TOCTOU swaps).
+_Success_(return != FALSE) static BOOL PinHostNvimForParent(_In_opt_z_ const wchar_t *hostNvim, _In_ DWORD parentPid,
+                                                            _Out_writes_z_(finalCapacity) wchar_t *finalOut,
+                                                            _In_ DWORD finalCapacity, _Out_ HANDLE *heldFileOut)
+{
+    HANDLE held = INVALID_HANDLE_VALUE;
+    HANDLE parent = NULL;
+    HANDLE parentFile = INVALID_HANDLE_VALUE;
+    wchar_t parentImage[MAX_WINDOWS_PATH_CHARS] = { 0 };
+    DWORD parentLen = ARRAYSIZE(parentImage);
+    BY_HANDLE_FILE_INFORMATION hostInfo;
+    BY_HANDLE_FILE_INFORMATION parentInfo;
+    BOOL ok = FALSE;
+
+    ZeroMemory(&hostInfo, sizeof(hostInfo));
+    ZeroMemory(&parentInfo, sizeof(parentInfo));
+    *heldFileOut = INVALID_HANDLE_VALUE;
+    if (finalOut != NULL && finalCapacity > 0)
+    {
+        finalOut[0] = L'\0';
+    }
+
+    if (hostNvim == NULL || parentPid == 0 || !HasExpectedBasename(hostNvim, L"nvim.exe") ||
+        !ResolveValidatedLocalFile(hostNvim, finalOut, finalCapacity, &held, GENERIC_READ, FILE_SHARE_READ) ||
+        !HasExpectedBasename(finalOut, L"nvim.exe"))
+    {
+        goto Cleanup;
+    }
+
+    parent = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, parentPid);
+    if (parent == NULL || !IsSameUserAndIntegrityProcess(parent) ||
+        !QueryFullProcessImageNameW(parent, 0, parentImage, &parentLen) || parentLen == 0 ||
+        parentLen >= ARRAYSIZE(parentImage))
+    {
+        goto Cleanup;
+    }
+
+    parentFile = CreateFileW(parentImage, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (parentFile == INVALID_HANDLE_VALUE)
+    {
+        goto Cleanup;
+    }
+
+    if (GetFileInformationByHandle(held, &hostInfo) && GetFileInformationByHandle(parentFile, &parentInfo) &&
+        hostInfo.dwVolumeSerialNumber == parentInfo.dwVolumeSerialNumber &&
+        hostInfo.nFileIndexHigh == parentInfo.nFileIndexHigh && hostInfo.nFileIndexLow == parentInfo.nFileIndexLow)
+    {
+        *heldFileOut = held;
+        held = INVALID_HANDLE_VALUE;
+        ok = TRUE;
+    }
+
+Cleanup:
+    if (parentFile != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(parentFile);
+        parentFile = INVALID_HANDLE_VALUE;
+    }
+
+    if (parent != NULL)
+    {
+        CloseHandle(parent);
+        parent = NULL;
+    }
+
+    if (held != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(held);
+        held = INVALID_HANDLE_VALUE;
+    }
+
+    if (!ok && finalOut != NULL && finalCapacity > 0)
+    {
+        SecureZeroMemory(finalOut, finalCapacity * sizeof(*finalOut));
+    }
+
+    SecureZeroMemory(parentImage, sizeof(parentImage));
+    SecureZeroMemory(&hostInfo, sizeof(hostInfo));
+    SecureZeroMemory(&parentInfo, sizeof(parentInfo));
+    return ok;
 }
 
 static BOOL ValidateWindowsDirOnDisk(_In_opt_z_ const wchar_t *path)
@@ -1177,16 +1275,56 @@ static BOOL ResolveSystemWslExe(_Out_writes_z_(capacity) wchar_t *out, _In_ DWOR
     return ok;
 }
 
+static BOOL IsBlockedWslEnvToken(_In_reads_(nameLen) const wchar_t *name, _In_ size_t nameLen)
+{
+    static const wchar_t *const blocked[] = {
+        L"NVIM",
+        L"NVIM_LISTEN_ADDRESS",
+        L"VIMINIT",
+        L"EXINIT",
+        L"LUA_PATH",
+        L"LUA_CPATH",
+        L"LUA_INIT",
+        L"LUA_INIT_5_1",
+        L"LD_PRELOAD",
+        L"LD_AUDIT",
+        L"LD_LIBRARY_PATH",
+        L"BASH_ENV",
+        L"ENV",
+        L"NVIM_WSL_DISTRO",
+        L"NVIM_WSL_DIR",
+        L"NVIM_WSL_NVIM",
+        L"NVIM_WSL_UI_PID",
+        L"NVIM_WSL_HOST_HELPER_DIR",
+        L"NVIM_WSL_HOST_HELPER_EXE",
+    };
+
+    for (size_t i = 0; i < ARRAYSIZE(blocked); ++i)
+    {
+        size_t blockedLen = wcslen(blocked[i]);
+
+        if (nameLen == blockedLen &&
+            CompareStringOrdinal(name, (int)nameLen, blocked[i], (int)blockedLen, TRUE) == CSTR_EQUAL)
+        {
+            return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
 static BOOL AppendWslEnvTokens(_In_ BOOL includeHelper)
 {
     wchar_t *current = calloc(MAX_ENV_VALUE_CHARS, sizeof(*current));
+    wchar_t *filtered = calloc(MAX_ENV_VALUE_CHARS, sizeof(*filtered));
     wchar_t *updated = calloc(MAX_ENV_VALUE_CHARS, sizeof(*updated));
     const wchar_t *suffix = L"NVIM_WSL_UI_PID/u";
     DWORD len = 0;
+    size_t filteredLen = 0;
     HRESULT hr = S_OK;
     BOOL ok = FALSE;
 
-    if (current == NULL || updated == NULL)
+    if (current == NULL || filtered == NULL || updated == NULL)
     {
         goto Cleanup;
     }
@@ -1204,15 +1342,47 @@ static BOOL AppendWslEnvTokens(_In_ BOOL includeHelper)
         goto Cleanup;
     }
 
-    while (len > 0 && current[len - 1] == L':')
+    for (size_t pos = 0; pos < len;)
     {
-        current[len - 1] = L'\0';
-        --len;
+        size_t end = pos;
+        size_t nameLen = 0;
+
+        while (end < len && current[end] != L':')
+        {
+            ++end;
+        }
+
+        if (end > pos)
+        {
+            nameLen = 0;
+            while (pos + nameLen < end && current[pos + nameLen] != L'/')
+            {
+                ++nameLen;
+            }
+
+            if (nameLen > 0 && !IsBlockedWslEnvToken(current + pos, nameLen))
+            {
+                if (filteredLen > 0 && !AppendChar(filtered, MAX_ENV_VALUE_CHARS, &filteredLen, L':'))
+                {
+                    goto Cleanup;
+                }
+
+                for (size_t k = pos; k < end; ++k)
+                {
+                    if (!AppendChar(filtered, MAX_ENV_VALUE_CHARS, &filteredLen, current[k]))
+                    {
+                        goto Cleanup;
+                    }
+                }
+            }
+        }
+
+        pos = end + 1;
     }
 
-    if (len > 0)
+    if (filteredLen > 0)
     {
-        hr = StringCchPrintfW(updated, MAX_ENV_VALUE_CHARS, L"%ls:%ls", current, suffix);
+        hr = StringCchPrintfW(updated, MAX_ENV_VALUE_CHARS, L"%ls:%ls", filtered, suffix);
     }
     else
     {
@@ -1227,6 +1397,13 @@ Cleanup:
         SecureZeroMemory(current, MAX_ENV_VALUE_CHARS * sizeof(*current));
         free(current);
         current = NULL;
+    }
+
+    if (filtered != NULL)
+    {
+        SecureZeroMemory(filtered, MAX_ENV_VALUE_CHARS * sizeof(*filtered));
+        free(filtered);
+        filtered = NULL;
     }
 
     if (updated != NULL)
@@ -1373,16 +1550,33 @@ static BOOL IsAllowedHelperDirForSelf(_In_opt_z_ const wchar_t *dir, _In_opt_z_ 
 
     if (NormalizeDrivePath(localAppDataDir, normLocal, ARRAYSIZE(normLocal)))
     {
+        const size_t suffixLen = 31; // "\\nvim-config\\windows_ime_helper"
         size_t localLen = wcslen(normLocal);
         size_t dirLen = wcslen(normDir);
+        size_t appStart = 0;
+        BOOL prefixMatches = FALSE;
 
         if (localLen == 3)
         {
-            matched = dirLen > 3 && CompareStringOrdinal(normDir, 3, normLocal, 3, TRUE) == CSTR_EQUAL;
+            prefixMatches = dirLen > 3 && CompareStringOrdinal(normDir, 3, normLocal, 3, TRUE) == CSTR_EQUAL;
+            appStart = 3;
         }
         else if (dirLen > localLen + 1 && normDir[localLen] == L'\\')
         {
-            matched = CompareStringOrdinal(normDir, (int)localLen, normLocal, (int)localLen, TRUE) == CSTR_EQUAL;
+            prefixMatches = CompareStringOrdinal(normDir, (int)localLen, normLocal, (int)localLen, TRUE) == CSTR_EQUAL;
+            appStart = localLen + 1;
+        }
+
+        if (prefixMatches && dirLen > appStart + suffixLen)
+        {
+            size_t appLen = dirLen - suffixLen - appStart;
+            const wchar_t *appSeg = normDir + appStart;
+
+            if (appLen > 0 && wmemchr(appSeg, L'\\', appLen) == NULL &&
+                !(appLen == 4 && CompareStringOrdinal(appSeg, 4, L"Temp", 4, TRUE) == CSTR_EQUAL))
+            {
+                matched = TRUE;
+            }
         }
     }
 
@@ -1408,6 +1602,32 @@ static BOOL IsAllowedHelperDir(_In_opt_z_ const wchar_t *dir)
     return allowed;
 }
 
+static void ScrubChildEnvironment(void)
+{
+    static const wchar_t *const blocked[] = {
+        L"NVIM",
+        L"NVIM_LISTEN_ADDRESS",
+        L"NVIM_WSL_DISTRO",
+        L"NVIM_WSL_DIR",
+        L"NVIM_WSL_NVIM",
+        L"VIMINIT",
+        L"EXINIT",
+        L"LUA_PATH",
+        L"LUA_CPATH",
+        L"LUA_INIT",
+        L"LUA_INIT_5_1",
+        L"LD_PRELOAD",
+        L"LD_AUDIT",
+        L"BASH_ENV",
+        L"ENV",
+    };
+
+    for (size_t i = 0; i < ARRAYSIZE(blocked); ++i)
+    {
+        SetEnvironmentVariableW(blocked[i], NULL);
+    }
+}
+
 static BOOL ConfigureWslBridgeEnvironment(_In_ DWORD uiPid)
 {
     wchar_t helperDir[MAX_WINDOWS_PATH_CHARS] = { 0 };
@@ -1419,11 +1639,8 @@ static BOOL ConfigureWslBridgeEnvironment(_In_ DWORD uiPid)
     BOOL includeHelper = FALSE;
     BOOL ok = FALSE;
 
-    SetEnvironmentVariableW(L"NVIM_WSL_DISTRO", NULL);
-    SetEnvironmentVariableW(L"NVIM_WSL_DIR", NULL);
-    SetEnvironmentVariableW(L"NVIM_WSL_NVIM", NULL);
-    SetEnvironmentVariableW(L"NVIM", NULL);
-    SetEnvironmentVariableW(L"NVIM_LISTEN_ADDRESS", NULL);
+    ScrubChildEnvironment();
+    SetEnvironmentVariableW(L"WSL_UTF8", L"1");
 
     if (FAILED(StringCchPrintfW(pidText, ARRAYSIZE(pidText), L"%lu", uiPid)) ||
         !SetEnvironmentVariableW(L"NVIM_WSL_UI_PID", pidText))
@@ -1869,55 +2086,49 @@ static void CloseWslInWrite(_Inout_ RELAY_CONTEXT *ctx)
     }
 }
 
-static BOOL WriteAllToPipe(_In_ HANDLE pipe, _In_ HANDLE stopEvent, _In_reads_bytes_(size) const char *data,
-                           _In_ DWORD size)
+static BOOL WriteAllToPipe(_In_ HANDLE pipe, _In_ HANDLE stopEvent, _In_ HANDLE writeEvent,
+                           _In_reads_bytes_(size) const char *data, _In_ DWORD size)
 {
     OVERLAPPED ov;
-    HANDLE event = CreateEventW(NULL, TRUE, FALSE, NULL);
     DWORD offset = 0;
-    BOOL ok = FALSE;
-
-    if (event == NULL)
-    {
-        return FALSE;
-    }
 
     while (offset < size)
     {
         DWORD written = 0;
-        HANDLE waits[2] = { event, stopEvent };
+        HANDLE waits[2] = { writeEvent, stopEvent };
 
         ZeroMemory(&ov, sizeof(ov));
-        ResetEvent(event);
-        ov.hEvent = event;
+        ResetEvent(writeEvent);
+        ov.hEvent = writeEvent;
         if (!WriteFile(pipe, data + offset, size - offset, &written, &ov))
         {
             if (GetLastError() != ERROR_IO_PENDING)
             {
-                goto Cleanup;
+                return FALSE;
             }
 
-            if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) != WAIT_OBJECT_0 ||
-                !GetOverlappedResult(pipe, &ov, &written, FALSE))
+            if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) != WAIT_OBJECT_0)
             {
-                goto Cleanup;
+                CancelIoEx(pipe, &ov);
+                GetOverlappedResult(pipe, &ov, &written, TRUE);
+                return FALSE;
+            }
+
+            if (!GetOverlappedResult(pipe, &ov, &written, FALSE))
+            {
+                return FALSE;
             }
         }
 
         if (written == 0)
         {
-            goto Cleanup;
+            return FALSE;
         }
 
         offset += written;
     }
 
-    ok = TRUE;
-
-Cleanup:
-    CloseHandle(event);
-    event = NULL;
-    return ok;
+    return TRUE;
 }
 
 static DWORD WINAPI PipeToWslThread(_In_ LPVOID parameter)
@@ -1961,8 +2172,14 @@ static DWORD WINAPI PipeToWslThread(_In_ LPVOID parameter)
                 break;
             }
 
-            if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) != WAIT_OBJECT_0 ||
-                !GetOverlappedResult(ctx->pipe, &ov, &nRead, FALSE))
+            if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) != WAIT_OBJECT_0)
+            {
+                CancelIoEx(ctx->pipe, &ov);
+                GetOverlappedResult(ctx->pipe, &ov, &nRead, TRUE);
+                break;
+            }
+
+            if (!GetOverlappedResult(ctx->pipe, &ov, &nRead, FALSE))
             {
                 break;
             }
@@ -2006,13 +2223,20 @@ static DWORD WINAPI WslToPipeThread(_In_ LPVOID parameter)
 {
     RELAY_CONTEXT *ctx = (RELAY_CONTEXT *)parameter;
     char *buffer = calloc(RELAY_CHUNK_BYTES, sizeof(*buffer));
+    HANDLE writeEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
 
-    if (ctx == NULL || buffer == NULL)
+    if (ctx == NULL || buffer == NULL || writeEvent == NULL)
     {
         if (buffer != NULL)
         {
             free(buffer);
             buffer = NULL;
+        }
+
+        if (writeEvent != NULL)
+        {
+            CloseHandle(writeEvent);
+            writeEvent = NULL;
         }
 
         if (ctx != NULL)
@@ -2032,7 +2256,7 @@ static DWORD WINAPI WslToPipeThread(_In_ LPVOID parameter)
             break;
         }
 
-        if (!WriteAllToPipe(ctx->pipe, ctx->stopEvent, buffer, nRead))
+        if (!WriteAllToPipe(ctx->pipe, ctx->stopEvent, writeEvent, buffer, nRead))
         {
             break;
         }
@@ -2041,6 +2265,8 @@ static DWORD WINAPI WslToPipeThread(_In_ LPVOID parameter)
     SecureZeroMemory(buffer, RELAY_CHUNK_BYTES);
     free(buffer);
     buffer = NULL;
+    CloseHandle(writeEvent);
+    writeEvent = NULL;
     SetEvent(ctx->wslOutDoneEvent);
     return 0;
 }
@@ -2063,7 +2289,7 @@ static DWORD WINAPI DrainStderrThread(_In_ LPVOID parameter)
 
         for (DWORD i = 0; i < limit && length < STDERR_CAP_BYTES; ++i)
         {
-            ctx->stderrTail[length] = buffer[i];
+            ctx->stderrTail[length] = (buffer[i] == '\0') ? ' ' : buffer[i];
             ++length;
         }
     }
@@ -2111,7 +2337,39 @@ static BOOL CreatePipePair(_Out_ HANDLE *readEnd, _Out_ HANDLE *writeEnd, _In_ B
     return TRUE;
 }
 
-static int RunTui(_In_ int argc, _In_reads_(argc) const wchar_t *const *argv)
+static BOOL WaitForThreadsToExit(_In_reads_(count) const HANDLE *threads, _In_ DWORD count, _In_ DWORD timeoutMs)
+{
+    DWORD elapsed = 0;
+
+    if (count == 0)
+    {
+        return TRUE;
+    }
+
+    while (elapsed < timeoutMs)
+    {
+        DWORD slice = (timeoutMs - elapsed > 50) ? 50 : (timeoutMs - elapsed);
+
+        for (DWORD i = 0; i < count; ++i)
+        {
+            if (threads[i] != NULL)
+            {
+                CancelSynchronousIo(threads[i]);
+            }
+        }
+
+        if (WaitForMultipleObjects(count, threads, TRUE, slice) == WAIT_OBJECT_0)
+        {
+            return TRUE;
+        }
+
+        elapsed += slice;
+    }
+
+    return WaitForMultipleObjects(count, threads, TRUE, 0) == WAIT_OBJECT_0;
+}
+
+static int RunTui(_In_ DWORD parentPid, _In_ int argc, _In_reads_(argc) const wchar_t *const *argv)
 {
     const wchar_t *distro = NULL;
     const wchar_t *dir = NULL;
@@ -2120,11 +2378,13 @@ static int RunTui(_In_ int argc, _In_reads_(argc) const wchar_t *const *argv)
     const wchar_t *const *files = NULL;
     int fileCount = 0;
     wchar_t wslExe[MAX_WINDOWS_PATH_CHARS] = { 0 };
+    wchar_t resolvedHostNvim[MAX_WINDOWS_PATH_CHARS] = { 0 };
     wchar_t pipeName[128] = { 0 };
     wchar_t *hostCmd = NULL;
     wchar_t *wslCmd = NULL;
     const wchar_t **wslForward = NULL;
     size_t hostLen = 0;
+    HANDLE heldHostNvim = INVALID_HANDLE_VALUE;
     HANDLE pipe = INVALID_HANDLE_VALUE;
     HANDLE connectEvent = NULL;
     OVERLAPPED connectOv;
@@ -2136,18 +2396,20 @@ static int RunTui(_In_ int argc, _In_reads_(argc) const wchar_t *const *argv)
     HANDLE wslErrWrite = NULL;
     HANDLE threads[3] = { NULL, NULL, NULL };
     DWORD threadCount = 0;
-    RELAY_CONTEXT ctx;
+    RELAY_CONTEXT *ctx = NULL;
     DWORD waitResult = WAIT_FAILED;
     DWORD hostExit = EXIT_FAILED;
     DWORD wslExit = 0;
     DWORD clientPid = 0;
     BOOL connected = FALSE;
+    BOOL connectPending = FALSE;
+    BOOL wslExitedFirst = FALSE;
+    BOOL allThreadsExited = TRUE;
+    int finalExit = EXIT_FAILED;
 
     ZeroMemory(&connectOv, sizeof(connectOv));
     ZeroMemory(&hostProc, sizeof(hostProc));
     ZeroMemory(&wslProc, sizeof(wslProc));
-    ZeroMemory(&ctx, sizeof(ctx));
-    ctx.pipe = INVALID_HANDLE_VALUE;
 
     if (argc < 6)
     {
@@ -2161,7 +2423,7 @@ static int RunTui(_In_ int argc, _In_reads_(argc) const wchar_t *const *argv)
     hostNvim = argv[5];
 
     if (!ValidateDistroName(distro) || !ValidateLinuxDir(dir) || !ValidateLinuxNvim(wslNvim) ||
-        !ValidateWindowsExeOnDisk(hostNvim, L"nvim.exe"))
+        !PinHostNvimForParent(hostNvim, parentPid, resolvedHostNvim, ARRAYSIZE(resolvedHostNvim), &heldHostNvim))
     {
         fwprintf(stderr, L"windows_wsl_bridge: invalid run-tui argument\n");
         return EXIT_USAGE;
@@ -2172,6 +2434,8 @@ static int RunTui(_In_ int argc, _In_reads_(argc) const wchar_t *const *argv)
         if (wcscmp(argv[6], L"--") != 0)
         {
             fwprintf(stderr, L"windows_wsl_bridge: expected '--' before file arguments\n");
+            CloseHandle(heldHostNvim);
+            heldHostNvim = INVALID_HANDLE_VALUE;
             return EXIT_USAGE;
         }
 
@@ -2182,6 +2446,8 @@ static int RunTui(_In_ int argc, _In_reads_(argc) const wchar_t *const *argv)
             if (!ValidateLinuxArg(files[i]))
             {
                 fwprintf(stderr, L"windows_wsl_bridge: invalid file argument\n");
+                CloseHandle(heldHostNvim);
+                heldHostNvim = INVALID_HANDLE_VALUE;
                 return EXIT_USAGE;
             }
         }
@@ -2190,9 +2456,16 @@ static int RunTui(_In_ int argc, _In_reads_(argc) const wchar_t *const *argv)
     if (!ResolveSystemWslExe(wslExe, ARRAYSIZE(wslExe)))
     {
         fwprintf(stderr, L"windows_wsl_bridge: cannot locate System32\\wsl.exe\n");
-        return EXIT_FAILED;
+        goto Cleanup;
     }
 
+    ctx = calloc(1, sizeof(*ctx));
+    if (ctx == NULL)
+    {
+        goto Cleanup;
+    }
+
+    ctx->pipe = INVALID_HANDLE_VALUE;
     if (!CreateOwnerOnlyNamedPipe(pipeName, ARRAYSIZE(pipeName), &pipe) || pipe == NULL || pipe == INVALID_HANDLE_VALUE)
     {
         fwprintf(stderr, L"windows_wsl_bridge: cannot create owner-only Named Pipe (error %lu)\n", GetLastError());
@@ -2200,9 +2473,9 @@ static int RunTui(_In_ int argc, _In_reads_(argc) const wchar_t *const *argv)
     }
 
     connectEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
-    ctx.stopEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
-    ctx.wslOutDoneEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (connectEvent == NULL || ctx.stopEvent == NULL || ctx.wslOutDoneEvent == NULL)
+    ctx->stopEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ctx->wslOutDoneEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (connectEvent == NULL || ctx->stopEvent == NULL || ctx->wslOutDoneEvent == NULL)
     {
         goto Cleanup;
     }
@@ -2216,7 +2489,11 @@ static int RunTui(_In_ int argc, _In_reads_(argc) const wchar_t *const *argv)
         {
             SetEvent(connectEvent);
         }
-        else if (err != ERROR_IO_PENDING)
+        else if (err == ERROR_IO_PENDING)
+        {
+            connectPending = TRUE;
+        }
+        else
         {
             fwprintf(stderr, L"windows_wsl_bridge: ConnectNamedPipe failed (error %lu)\n", err);
             goto Cleanup;
@@ -2224,7 +2501,7 @@ static int RunTui(_In_ int argc, _In_reads_(argc) const wchar_t *const *argv)
     }
 
     hostCmd = calloc(COMMAND_LINE_MAX_CHARS, sizeof(*hostCmd));
-    if (hostCmd == NULL || !AppendQuotedArg(hostCmd, COMMAND_LINE_MAX_CHARS, &hostLen, hostNvim) ||
+    if (hostCmd == NULL || !AppendQuotedArg(hostCmd, COMMAND_LINE_MAX_CHARS, &hostLen, resolvedHostNvim) ||
         !AppendQuotedArg(hostCmd, COMMAND_LINE_MAX_CHARS, &hostLen, L"--server") ||
         !AppendQuotedArg(hostCmd, COMMAND_LINE_MAX_CHARS, &hostLen, pipeName) ||
         !AppendQuotedArg(hostCmd, COMMAND_LINE_MAX_CHARS, &hostLen, L"--remote-ui"))
@@ -2241,15 +2518,18 @@ static int RunTui(_In_ int argc, _In_reads_(argc) const wchar_t *const *argv)
     }
 
     SetConsoleCtrlHandler(WaitThroughConsoleInterrupt, TRUE);
-    SetEnvironmentVariableW(L"NVIM", NULL);
+    ScrubChildEnvironment();
 
-    if (!SpawnWithExplicitHandles(hostNvim, hostCmd, CREATE_SUSPENDED | CREATE_DEFAULT_ERROR_MODE,
+    if (!SpawnWithExplicitHandles(resolvedHostNvim, hostCmd, CREATE_SUSPENDED | CREATE_DEFAULT_ERROR_MODE,
                                   GetValidStdHandle(STD_INPUT_HANDLE), GetValidStdHandle(STD_OUTPUT_HANDLE),
                                   GetValidStdHandle(STD_ERROR_HANDLE), &hostProc))
     {
         fwprintf(stderr, L"windows_wsl_bridge: cannot start host nvim.exe (error %lu)\n", GetLastError());
         goto Cleanup;
     }
+
+    CloseHandle(heldHostNvim);
+    heldHostNvim = INVALID_HANDLE_VALUE;
 
     if (!AssignProcessToJobObject(job, hostProc.hProcess) || ResumeThread(hostProc.hThread) == (DWORD)-1)
     {
@@ -2267,6 +2547,8 @@ static int RunTui(_In_ int argc, _In_reads_(argc) const wchar_t *const *argv)
             fwprintf(stderr, L"windows_wsl_bridge: host nvim --remote-ui did not connect\n");
             goto Cleanup;
         }
+
+        connectPending = FALSE;
     }
 
     connected = TRUE;
@@ -2277,9 +2559,9 @@ static int RunTui(_In_ int argc, _In_reads_(argc) const wchar_t *const *argv)
         goto Cleanup;
     }
 
-    if (!CreatePipePair(&wslInRead, &ctx.wslInWrite, TRUE, FALSE) ||
-        !CreatePipePair(&ctx.wslOutRead, &wslOutWrite, FALSE, TRUE) ||
-        !CreatePipePair(&ctx.wslErrRead, &wslErrWrite, FALSE, TRUE))
+    if (!CreatePipePair(&wslInRead, &ctx->wslInWrite, TRUE, FALSE) ||
+        !CreatePipePair(&ctx->wslOutRead, &wslOutWrite, FALSE, TRUE) ||
+        !CreatePipePair(&ctx->wslErrRead, &wslErrWrite, FALSE, TRUE))
     {
         fwprintf(stderr, L"windows_wsl_bridge: cannot create WSL stdio pipes\n");
         goto Cleanup;
@@ -2339,10 +2621,10 @@ static int RunTui(_In_ int argc, _In_reads_(argc) const wchar_t *const *argv)
         goto Cleanup;
     }
 
-    ctx.pipe = pipe;
-    threads[0] = CreateThread(NULL, 0, PipeToWslThread, &ctx, 0, NULL);
-    threads[1] = CreateThread(NULL, 0, WslToPipeThread, &ctx, 0, NULL);
-    threads[2] = CreateThread(NULL, 0, DrainStderrThread, &ctx, 0, NULL);
+    ctx->pipe = pipe;
+    threads[0] = CreateThread(NULL, 0, PipeToWslThread, ctx, 0, NULL);
+    threads[1] = CreateThread(NULL, 0, WslToPipeThread, ctx, 0, NULL);
+    threads[2] = CreateThread(NULL, 0, DrainStderrThread, ctx, 0, NULL);
     for (DWORD i = 0; i < 3; ++i)
     {
         if (threads[i] == NULL)
@@ -2360,8 +2642,9 @@ static int RunTui(_In_ int argc, _In_reads_(argc) const wchar_t *const *argv)
         waitResult = WaitForMultipleObjects(2, procWaits, FALSE, INFINITE);
         if (waitResult == WAIT_OBJECT_0 + 1)
         {
-            WaitForSingleObject(ctx.wslOutDoneEvent, 2000);
-            SetEvent(ctx.stopEvent);
+            wslExitedFirst = TRUE;
+            WaitForSingleObject(ctx->wslOutDoneEvent, 2000);
+            SetEvent(ctx->stopEvent);
             CancelIoEx(pipe, NULL);
             DisconnectNamedPipe(pipe);
             connected = FALSE;
@@ -2369,27 +2652,37 @@ static int RunTui(_In_ int argc, _In_reads_(argc) const wchar_t *const *argv)
         }
         else
         {
-            CloseWslInWrite(&ctx);
+            SetEvent(ctx->stopEvent);
+            CancelIoEx(pipe, NULL);
+            WaitForThreadsToExit(&threads[0], 1, 1000);
             WaitForSingleObject(wslProc.hProcess, CLEANUP_WAIT_MS);
         }
     }
 
 Cleanup:
-    if (ctx.stopEvent != NULL)
+    if (ctx != NULL && ctx->stopEvent != NULL)
     {
-        SetEvent(ctx.stopEvent);
+        SetEvent(ctx->stopEvent);
     }
 
     if (pipe != NULL && pipe != INVALID_HANDLE_VALUE)
     {
+        if (connectPending)
+        {
+            DWORD dummy = 0;
+
+            CancelIoEx(pipe, &connectOv);
+            GetOverlappedResult(pipe, &connectOv, &dummy, TRUE);
+            connectPending = FALSE;
+        }
+
         CancelIoEx(pipe, NULL);
         if (connected)
         {
             DisconnectNamedPipe(pipe);
+            connected = FALSE;
         }
     }
-
-    CloseWslInWrite(&ctx);
 
     if (wslInRead != NULL)
     {
@@ -2437,14 +2730,9 @@ Cleanup:
         }
     }
 
-    for (DWORD i = 0; i < threadCount; ++i)
-    {
-        CancelSynchronousIo(threads[i]);
-    }
-
     if (threadCount > 0)
     {
-        WaitForMultipleObjects(threadCount, threads, TRUE, CLEANUP_WAIT_MS);
+        allThreadsExited = WaitForThreadsToExit(threads, threadCount, CLEANUP_WAIT_MS);
         for (DWORD i = 0; i < threadCount; ++i)
         {
             CloseHandle(threads[i]);
@@ -2452,40 +2740,56 @@ Cleanup:
         }
     }
 
-    if (ctx.wslOutRead != NULL)
+    if (allThreadsExited)
     {
-        CloseHandle(ctx.wslOutRead);
-        ctx.wslOutRead = NULL;
-    }
+        if (ctx != NULL)
+        {
+            CloseWslInWrite(ctx);
+            if (ctx->wslOutRead != NULL)
+            {
+                CloseHandle(ctx->wslOutRead);
+                ctx->wslOutRead = NULL;
+            }
 
-    if (ctx.wslErrRead != NULL)
-    {
-        CloseHandle(ctx.wslErrRead);
-        ctx.wslErrRead = NULL;
-    }
+            if (ctx->wslErrRead != NULL)
+            {
+                CloseHandle(ctx->wslErrRead);
+                ctx->wslErrRead = NULL;
+            }
 
-    if (pipe != NULL && pipe != INVALID_HANDLE_VALUE)
-    {
-        CloseHandle(pipe);
-        pipe = INVALID_HANDLE_VALUE;
+            if (ctx->stopEvent != NULL)
+            {
+                CloseHandle(ctx->stopEvent);
+                ctx->stopEvent = NULL;
+            }
+
+            if (ctx->wslOutDoneEvent != NULL)
+            {
+                CloseHandle(ctx->wslOutDoneEvent);
+                ctx->wslOutDoneEvent = NULL;
+            }
+
+            if (wslExit != 0 && ctx->stderrLength > 0)
+            {
+                fwprintf(stderr, L"windows_wsl_bridge: wsl exited with code %lu: %hs\n", wslExit, ctx->stderrTail);
+            }
+
+            SecureZeroMemory(ctx, sizeof(*ctx));
+            free(ctx);
+            ctx = NULL;
+        }
+
+        if (pipe != NULL && pipe != INVALID_HANDLE_VALUE)
+        {
+            CloseHandle(pipe);
+            pipe = INVALID_HANDLE_VALUE;
+        }
     }
 
     if (connectEvent != NULL)
     {
         CloseHandle(connectEvent);
         connectEvent = NULL;
-    }
-
-    if (ctx.stopEvent != NULL)
-    {
-        CloseHandle(ctx.stopEvent);
-        ctx.stopEvent = NULL;
-    }
-
-    if (ctx.wslOutDoneEvent != NULL)
-    {
-        CloseHandle(ctx.wslOutDoneEvent);
-        ctx.wslOutDoneEvent = NULL;
     }
 
     if (hostProc.hProcess != NULL)
@@ -2512,15 +2816,16 @@ Cleanup:
         wslProc.hThread = NULL;
     }
 
+    if (heldHostNvim != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(heldHostNvim);
+        heldHostNvim = INVALID_HANDLE_VALUE;
+    }
+
     if (job != NULL)
     {
         CloseHandle(job);
         job = NULL;
-    }
-
-    if (wslExit != 0 && ctx.stderrLength > 0)
-    {
-        fwprintf(stderr, L"windows_wsl_bridge: wsl exited with code %lu: %hs\n", wslExit, ctx.stderrTail);
     }
 
     free((void *)wslForward);
@@ -2539,18 +2844,84 @@ Cleanup:
         wslCmd = NULL;
     }
 
-    SecureZeroMemory(&ctx, sizeof(ctx));
+    finalExit = (hostExit != 0) ? (int)hostExit : (wslExitedFirst ? (int)wslExit : 0);
+    SecureZeroMemory(resolvedHostNvim, sizeof(resolvedHostNvim));
     SecureZeroMemory(wslExe, sizeof(wslExe));
     SecureZeroMemory(pipeName, sizeof(pipeName));
-    return (int)hostExit;
+    return finalExit;
 }
 
-static int SpawnConsole(_In_ int argc, _In_reads_(argc) const wchar_t *const *argv)
+static BOOL ValidateRepoWslScript(_In_opt_z_ const wchar_t *scriptPath,
+                                  _Out_writes_z_(resolvedCapacity) wchar_t *resolvedOut, _In_ DWORD resolvedCapacity)
+{
+    wchar_t finalPath[MAX_WINDOWS_PATH_CHARS] = { 0 };
+    wchar_t normScript[MAX_WINDOWS_PATH_CHARS] = { 0 };
+    wchar_t siblingPath[MAX_WINDOWS_PATH_CHARS] = { 0 };
+    const size_t suffixLen = 16; // "\\scripts\\wsl.lua"
+    size_t scriptLen = 0;
+    BOOL valid = FALSE;
+
+    if (resolvedOut != NULL && resolvedCapacity > 0)
+    {
+        resolvedOut[0] = L'\0';
+    }
+
+    if (!ResolveValidatedLocalFile(scriptPath, finalPath, ARRAYSIZE(finalPath), NULL, 0,
+                                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE) ||
+        !NormalizeDrivePath(finalPath, normScript, ARRAYSIZE(normScript)) ||
+        !EndsWithInsensitive(normScript, L"\\scripts\\wsl.lua"))
+    {
+        goto Cleanup;
+    }
+
+    scriptLen = wcslen(normScript);
+    if (scriptLen <= suffixLen)
+    {
+        goto Cleanup;
+    }
+
+    if (resolvedOut != NULL && FAILED(StringCchCopyW(resolvedOut, resolvedCapacity, normScript)))
+    {
+        goto Cleanup;
+    }
+
+    normScript[scriptLen - suffixLen] = L'\0';
+    if (FAILED(StringCchPrintfW(siblingPath, ARRAYSIZE(siblingPath), L"%ls\\init.lua", normScript)) ||
+        !ValidateLocalFileOnDisk(siblingPath))
+    {
+        goto Cleanup;
+    }
+
+    if (FAILED(
+            StringCchPrintfW(siblingPath, ARRAYSIZE(siblingPath), L"%ls\\native\\windows_wsl_bridge.c", normScript)) ||
+        !ValidateLocalFileOnDisk(siblingPath))
+    {
+        goto Cleanup;
+    }
+
+    valid = TRUE;
+
+Cleanup:
+    if (!valid && resolvedOut != NULL && resolvedCapacity > 0)
+    {
+        SecureZeroMemory(resolvedOut, resolvedCapacity * sizeof(*resolvedOut));
+    }
+
+    SecureZeroMemory(finalPath, sizeof(finalPath));
+    SecureZeroMemory(normScript, sizeof(normScript));
+    SecureZeroMemory(siblingPath, sizeof(siblingPath));
+    return valid;
+}
+
+static int SpawnConsole(_In_ DWORD parentPid, _In_ int argc, _In_reads_(argc) const wchar_t *const *argv)
 {
     const wchar_t *hostNvim = NULL;
     const wchar_t *scriptPath = NULL;
+    wchar_t resolvedHostNvim[MAX_WINDOWS_PATH_CHARS] = { 0 };
+    wchar_t resolvedScript[MAX_WINDOWS_PATH_CHARS] = { 0 };
     wchar_t *commandLine = NULL;
     size_t len = 0;
+    HANDLE heldHostNvim = INVALID_HANDLE_VALUE;
     STARTUPINFOW startup;
     PROCESS_INFORMATION process;
     BOOL expectDir = FALSE;
@@ -2572,18 +2943,23 @@ static int SpawnConsole(_In_ int argc, _In_reads_(argc) const wchar_t *const *ar
 
     hostNvim = argv[2];
     scriptPath = argv[3];
-    if (!ValidateWindowsExeOnDisk(hostNvim, L"nvim.exe") || !ValidateLocalFileOnDisk(scriptPath) ||
-        (!EndsWithInsensitive(scriptPath, L"\\scripts\\wsl.lua") &&
-         !EndsWithInsensitive(scriptPath, L"/scripts/wsl.lua")))
+    if (!PinHostNvimForParent(hostNvim, parentPid, resolvedHostNvim, ARRAYSIZE(resolvedHostNvim), &heldHostNvim) ||
+        !ValidateRepoWslScript(scriptPath, resolvedScript, ARRAYSIZE(resolvedScript)))
     {
         fwprintf(stderr, L"windows_wsl_bridge: invalid host nvim or script path\n");
+        if (heldHostNvim != INVALID_HANDLE_VALUE)
+        {
+            CloseHandle(heldHostNvim);
+            heldHostNvim = INVALID_HANDLE_VALUE;
+        }
+
         return EXIT_USAGE;
     }
 
     commandLine = calloc(COMMAND_LINE_MAX_CHARS, sizeof(*commandLine));
-    if (commandLine == NULL || !AppendQuotedArg(commandLine, COMMAND_LINE_MAX_CHARS, &len, hostNvim) ||
+    if (commandLine == NULL || !AppendQuotedArg(commandLine, COMMAND_LINE_MAX_CHARS, &len, resolvedHostNvim) ||
         !AppendQuotedArg(commandLine, COMMAND_LINE_MAX_CHARS, &len, L"-l") ||
-        !AppendQuotedArg(commandLine, COMMAND_LINE_MAX_CHARS, &len, scriptPath))
+        !AppendQuotedArg(commandLine, COMMAND_LINE_MAX_CHARS, &len, resolvedScript))
     {
         goto Cleanup;
     }
@@ -2678,10 +3054,10 @@ static int SpawnConsole(_In_ int argc, _In_reads_(argc) const wchar_t *const *ar
         goto Cleanup;
     }
 
-    SetEnvironmentVariableW(L"NVIM", NULL);
+    ScrubChildEnvironment();
     startup.cb = sizeof(startup);
-    if (!CreateProcessW(hostNvim, commandLine, NULL, NULL, FALSE, CREATE_NEW_CONSOLE | CREATE_DEFAULT_ERROR_MODE, NULL,
-                        NULL, &startup, &process))
+    if (!CreateProcessW(resolvedHostNvim, commandLine, NULL, NULL, FALSE,
+                        CREATE_NEW_CONSOLE | CREATE_DEFAULT_ERROR_MODE, NULL, NULL, &startup, &process))
     {
         fwprintf(stderr, L"windows_wsl_bridge: cannot open console window (error %lu)\n", GetLastError());
         goto Cleanup;
@@ -2690,6 +3066,12 @@ static int SpawnConsole(_In_ int argc, _In_reads_(argc) const wchar_t *const *ar
     exitCode = EXIT_DONE;
 
 Cleanup:
+    if (heldHostNvim != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(heldHostNvim);
+        heldHostNvim = INVALID_HANDLE_VALUE;
+    }
+
     if (process.hProcess != NULL)
     {
         CloseHandle(process.hProcess);
@@ -2709,7 +3091,46 @@ Cleanup:
         commandLine = NULL;
     }
 
+    SecureZeroMemory(resolvedHostNvim, sizeof(resolvedHostNvim));
+    SecureZeroMemory(resolvedScript, sizeof(resolvedScript));
     return exitCode;
+}
+
+static void EnableProcessMitigations(void)
+{
+    PROCESS_MITIGATION_IMAGE_LOAD_POLICY imageLoad;
+    PROCESS_MITIGATION_STRICT_HANDLE_CHECK_POLICY strictHandle;
+    PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY extPoint;
+    PROCESS_MITIGATION_FONT_DISABLE_POLICY fontDisable;
+
+    ZeroMemory(&imageLoad, sizeof(imageLoad));
+    imageLoad.NoRemoteImages = 1;
+    imageLoad.NoLowMandatoryLabelImages = 1;
+    imageLoad.PreferSystem32Images = 1;
+    SetProcessMitigationPolicy(ProcessImageLoadPolicy, &imageLoad, sizeof(imageLoad));
+
+    ZeroMemory(&strictHandle, sizeof(strictHandle));
+    strictHandle.RaiseExceptionOnInvalidHandleReference = 1;
+    strictHandle.HandleExceptionsPermanentlyEnabled = 1;
+    SetProcessMitigationPolicy(ProcessStrictHandleCheckPolicy, &strictHandle, sizeof(strictHandle));
+
+    ZeroMemory(&extPoint, sizeof(extPoint));
+    extPoint.DisableExtensionPoints = 1;
+    SetProcessMitigationPolicy(ProcessExtensionPointDisablePolicy, &extPoint, sizeof(extPoint));
+
+    ZeroMemory(&fontDisable, sizeof(fontDisable));
+    fontDisable.DisableNonSystemFonts = 1;
+    SetProcessMitigationPolicy(ProcessFontDisablePolicy, &fontDisable, sizeof(fontDisable));
+
+#if !defined(__SANITIZE_ADDRESS__)
+    {
+        PROCESS_MITIGATION_DYNAMIC_CODE_POLICY dynamicCode;
+
+        ZeroMemory(&dynamicCode, sizeof(dynamicCode));
+        dynamicCode.ProhibitDynamicCode = 1;
+        SetProcessMitigationPolicy(ProcessDynamicCodePolicy, &dynamicCode, sizeof(dynamicCode));
+    }
+#endif
 }
 
 static BOOL PrepareStdout(void)
@@ -2744,6 +3165,7 @@ int wmain(int argc, wchar_t **argv)
 
     HeapSetInformation(NULL, HeapEnableTerminationOnCorruption, NULL, 0);
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
+    EnableProcessMitigations();
 
     if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32))
     {
@@ -2777,24 +3199,26 @@ int wmain(int argc, wchar_t **argv)
 
     if (wcscmp(argv[1], L"run-tui") == 0)
     {
-        if (FindDirectParent(L"nvim.exe") == 0)
+        parentPid = FindDirectParent(L"nvim.exe");
+        if (parentPid == 0)
         {
             fwprintf(stderr, L"windows_wsl_bridge: run-tui runs only when Neovim starts it\n");
             return EXIT_NOT_CALLER;
         }
 
-        return RunTui(argc, (const wchar_t *const *)argv);
+        return RunTui(parentPid, argc, (const wchar_t *const *)argv);
     }
 
     if (wcscmp(argv[1], L"spawn-console") == 0)
     {
-        if (FindDirectParent(L"nvim.exe") == 0)
+        parentPid = FindDirectParent(L"nvim.exe");
+        if (parentPid == 0)
         {
             fwprintf(stderr, L"windows_wsl_bridge: spawn-console runs only when Neovim starts it\n");
             return EXIT_NOT_CALLER;
         }
 
-        return SpawnConsole(argc, (const wchar_t *const *)argv);
+        return SpawnConsole(parentPid, argc, (const wchar_t *const *)argv);
     }
 
     if (IsNeovideInvocation(argc, (const wchar_t *const *)argv))

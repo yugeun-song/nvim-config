@@ -156,8 +156,26 @@ for _, bad in ipairs({ "", "rel", "~user", "/tmp\nid", "/tmp\0id" }) do
   check(not wsl.validate_linux_dir(bad), ("rejects dir %q"):format(bad))
 end
 
-check(wsl.validate_linux_nvim("nvim") and wsl.validate_linux_nvim("/usr/bin/nvim"), "valid linux nvim")
-for _, bad in ipairs({ "", "sh", "nvim --cmd", "/usr/../bin/nvim", "/usr/..", "/bin/nvim\nid" }) do
+check(
+  wsl.validate_linux_nvim("nvim")
+    and wsl.validate_linux_nvim("/usr/bin/nvim")
+    and wsl.validate_linux_nvim("/opt/nvim/nvim-0.13"),
+  "valid linux nvim"
+)
+
+for _, bad in ipairs({
+  "",
+  "sh",
+  "/bin/sh",
+  "/mnt/c/nvim/nvim",
+  "/usr/bin/nvim;id",
+  'nvim"x',
+  "nvim --cmd",
+  "/usr/../bin/nvim",
+  "/usr/./bin/nvim",
+  "/usr/..",
+  "/bin/nvim\nid",
+}) do
   check(not wsl.validate_linux_nvim(bad), ("rejects nvim %q"):format(bad))
 end
 

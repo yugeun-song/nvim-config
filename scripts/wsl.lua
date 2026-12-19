@@ -8,11 +8,22 @@ end
 local script_dir = vim.fs.dirname(vim.fs.normalize(vim.fn.fnamemodify(arg[0], ":p")))
 local repo_root = vim.fs.dirname(script_dir)
 
+for _, field in ipairs({ "path", "cpath" }) do
+  local kept = {}
+
+  for template in package[field]:gmatch("[^;]+") do
+    if template:match("^%a:[/\\]") then
+      kept[#kept + 1] = template
+    end
+  end
+
+  package[field] = table.concat(kept, ";")
+end
+
 package.path = vim.fs.joinpath(repo_root, "lua", "?.lua")
   .. ";"
   .. vim.fs.joinpath(repo_root, "lua", "?", "init.lua")
-  .. ";"
-  .. package.path
+  .. (package.path ~= "" and (";" .. package.path) or "")
 
 require("features.util.path_variable").clean_environment()
 if not vim.uv.os_getenv("NoDefaultCurrentDirectoryInExePath") then

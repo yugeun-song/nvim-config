@@ -18,21 +18,89 @@ local TEST_SWITCHES = {
   ["fuzz.c"] = { "/nologo", "/W3", "/fsanitize=fuzzer", "/fsanitize=address", "/Zi", "/Od" },
 }
 
+local function is_local_drive_path(path)
+  return type(path) == "string"
+    and path:match("^%a:[/\\]") ~= nil
+    and not path:find(":", 3, true)
+    and not path:find("[%z\1-\31\127]")
+end
+
+local function sanitize_dir_list(value)
+  if type(value) ~= "string" or value == "" then
+    return nil
+  end
+
+  local kept = {}
+
+  for entry in vim.gsplit(value, ";", { plain = true, trimempty = true }) do
+    if is_local_drive_path(entry) then
+      local real = uv.fs_realpath(entry)
+
+      if real and is_local_drive_path(real) then
+        kept[#kept + 1] = real
+      end
+    end
+  end
+
+  return table.concat(kept, ";")
+end
+
+-- What the build takes from the environment besides its own arguments: strip extra compiler/linker option vars and
+-- drop relative or network entries from INCLUDE and LIB.
+function M.build_env()
+  local env = {
+    CL = "",
+    _CL_ = "",
+    LINK = "",
+    _LINK_ = "",
+    EXTERNAL_INCLUDE = "",
+    LIBPATH = "",
+    VS_UNICODE_OUTPUT = "",
+  }
+
+  local inc = sanitize_dir_list(uv.os_getenv("INCLUDE"))
+
+  if inc then
+    env.INCLUDE = inc
+  end
+
+  local lib = sanitize_dir_list(uv.os_getenv("LIB"))
+
+  if lib then
+    env.LIB = lib
+  end
+
+  return env
+end
+
+function M.is_process_dead(pid)
+  local _, _, err = uv.kill(pid, 0)
+
+  return err == "ESRCH"
+end
+
 -- The cl of the toolset the MSVC environment names (Neovim's, from a Developer prompt or the captured one in
 -- lua/features/lang/c/msvc_toolchain/developer_environment.lua), by its full path: PATH can list folders other
 -- users may write before the toolset's own.
 function M.cl_in_toolset()
   local dir = uv.os_getenv("VCToolsInstallDir")
 
-  if not dir or dir == "" then
+  if type(dir) ~= "string" or not is_local_drive_path(dir) then
+    return nil
+  end
+
+  local real_dir = uv.fs_realpath(dir)
+
+  if type(real_dir) ~= "string" or not is_local_drive_path(real_dir) then
     return nil
   end
 
   local host = (uv.os_uname().machine or ""):lower():find("arm") and "Hostarm64" or "Hostx64"
-  local cl = vim.fs.joinpath(dir, "bin", host, "x64", "cl.exe")
+  local cl = vim.fs.joinpath(real_dir, "bin", host, "x64", "cl.exe")
   local st = uv.fs_stat(cl)
+  local real_cl = st and st.type == "file" and uv.fs_realpath(cl) or nil
 
-  return st and st.type == "file" and cl or nil
+  return type(real_cl) == "string" and is_local_drive_path(real_cl) and real_cl or nil
 end
 
 -- The compilers that build SRC, in the order they are tried: cl only. Warnings fail the build (/WX), the linker's
@@ -53,6 +121,7 @@ function M.compilers(src)
           "/Fo" .. out:sub(1, -5) .. ".obj",
           "/O2",
           "/MT",
+          "/GS",
           "/W4",
           "/WX",
           "/sdl",
@@ -61,6 +130,9 @@ function M.compilers(src)
           src,
           "/link",
           "/WX",
+          "/DYNAMICBASE",
+          "/HIGHENTROPYVA",
+          "/NXCOMPAT",
           "/guard:cf",
           "/DEPENDENTLOADFLAG:0x800",
           "/CETCOMPAT",

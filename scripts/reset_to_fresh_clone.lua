@@ -8,8 +8,26 @@
 -- that Neovim (and its Neovide) to exit, removes only when T is the confirmation that prompt left, and writes
 -- the result to stdpath("state")/nvim-config/reset_report.txt for the next start to show.
 local script_dir = vim.fs.dirname(vim.fs.normalize(vim.fn.fnamemodify(arg[0], ":p")))
+local is_windows = vim.fn.has("win32") == 1
 
-package.path = vim.fs.joinpath(script_dir, "..", "lua", "?.lua") .. ";" .. package.path
+for _, field in ipairs({ "path", "cpath" }) do
+  local kept = {}
+
+  for template in package[field]:gmatch("[^;]+") do
+    if (is_windows and template:match("^%a:[/\\]")) or (not is_windows and template:match("^/")) then
+      kept[#kept + 1] = template
+    end
+  end
+
+  package[field] = table.concat(kept, ";")
+end
+
+package.path = vim.fs.joinpath(script_dir, "..", "lua", "?.lua") .. (package.path ~= "" and (";" .. package.path) or "")
+
+require("features.util.path_variable").clean_environment()
+if is_windows and not vim.uv.os_getenv("NoDefaultCurrentDirectoryInExePath") then
+  vim.uv.os_setenv("NoDefaultCurrentDirectoryInExePath", "1")
+end
 
 local mp = require("features.util.managed_paths")
 

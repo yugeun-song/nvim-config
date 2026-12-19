@@ -68,11 +68,32 @@ function M.resolve()
     return nil, "host helper directory is missing"
   end
 
-  local exe_st = uv.fs_lstat(cfg.exe)
+  local real_dir = uv.fs_realpath(cfg.dir)
 
-  if not exe_st or exe_st.type ~= "file" or exe_st.size <= 0 then
+  if not real_dir or real_dir:gsub("/+$", ""):sub(-#HELPER_DIR_SUFFIX) ~= HELPER_DIR_SUFFIX then
+    return nil, "host helper directory resolved outside nvim-config/windows_ime_helper"
+  end
+
+  local exe = vim.fs.joinpath(real_dir, vim.fs.basename(cfg.exe))
+  local exe_st = uv.fs_lstat(exe)
+
+  if not exe_st or exe_st.type ~= "file" or exe_st.size < 2 then
     return nil, "host windows_ime_helper executable is missing"
   end
+
+  local f = io.open(exe, "rb")
+  local magic = f and f:read(2) or nil
+
+  if f then
+    f:close()
+  end
+
+  if magic ~= "MZ" then
+    return nil, "host windows_ime_helper is not a Windows PE executable"
+  end
+
+  cfg.dir = real_dir
+  cfg.exe = exe
 
   return cfg, nil
 end

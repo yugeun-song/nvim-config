@@ -1,6 +1,19 @@
 local script_dir = vim.fs.dirname(vim.fs.normalize(vim.fn.fnamemodify(arg[0], ":p")))
+local is_windows = vim.fn.has("win32") == 1
 
-package.path = vim.fs.joinpath(script_dir, "..", "lua", "?.lua") .. ";" .. package.path
+for _, field in ipairs({ "path", "cpath" }) do
+  local kept = {}
+
+  for template in package[field]:gmatch("[^;]+") do
+    if (is_windows and template:match("^%a:[/\\]")) or (not is_windows and template:match("^/")) then
+      kept[#kept + 1] = template
+    end
+  end
+
+  package[field] = table.concat(kept, ";")
+end
+
+package.path = vim.fs.joinpath(script_dir, "..", "lua", "?.lua") .. (package.path ~= "" and (";" .. package.path) or "")
 local remote_open = require("features.editor.open_in_running_instance")
 
 -- What init.lua does, which nvim -l skips: neovide (and on Windows powershell) is never run from the current directory.

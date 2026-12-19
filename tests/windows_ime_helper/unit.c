@@ -38,6 +38,8 @@ static void TestParseNumber(void)
 static void TestSkipProgramName(void)
 {
     Check(wcscmp(SkipProgramName(L"\"C:\\a b\\x.exe\" one two"), L" one two") == 0, "Skip quoted program");
+    Check(wcscmp(SkipProgramName(L"\"C:\\a\"b\\x.exe one"), L" one") == 0, "Skip embedded quoted program");
+    Check(wcscmp(SkipProgramName(L"  x.exe one"), L" one") == 0, "Skip leading spaces before program");
     Check(wcscmp(SkipProgramName(L"x.exe one"), L" one") == 0, "Skip bare program");
     Check(wcscmp(SkipProgramName(L"x.exe\tone"), L"\tone") == 0, "Skip at a tab");
     Check(wcscmp(SkipProgramName(L"\"unterminated"), L"") == 0, "Skip unterminated quote");
@@ -360,6 +362,9 @@ static void TestMisc(void)
     Check(SetEnvironmentVariableW(L"PATH", NULL) && PrependOwnDirectory(L"d:\\rg.exe", &lastError) &&
               GetEnvironmentVariableW(L"PATH", path, ARRAYSIZE(path)) != 0 && wcscmp(path, L"d:\\") == 0,
           "a drive's root as the whole PATH");
+    Check(SetEnvironmentVariableW(L"PATH", L"") && PrependOwnDirectory(L"C:\\tools\\x.exe", &lastError) &&
+              GetEnvironmentVariableW(L"PATH", path, ARRAYSIZE(path)) != 0 && wcscmp(path, L"C:\\tools") == 0,
+          "prepend succeeds when PATH is empty");
     Check(SetEnvironmentVariableW(L"PATH", L"C:\\old") && !PrependOwnDirectory(L"C:\\a;b\\x.exe", &lastError) &&
               lastError == ERROR_BAD_PATHNAME && GetEnvironmentVariableW(L"PATH", path, ARRAYSIZE(path)) != 0 &&
               wcscmp(path, L"C:\\old") == 0,
@@ -436,6 +441,14 @@ static void TestMisc(void)
                                        L"windows_wsl_bridge-1-2.exe",
                                        selfTemp, localAppData),
               "standalone test accepts bridge under LocalAppData");
+        Check(!IsBridgeImagePathForSelf(L"C:\\Users\\user\\AppData\\Local\\Temp\\nvim-config\\windows_wsl_bridge\\"
+                                        L"windows_wsl_bridge-1-2.exe",
+                                        selfTemp, localAppData),
+              "standalone test rejects bridge under LocalAppData\\Temp");
+        Check(!IsBridgeImagePathForSelf(L"C:\\Users\\user\\AppData\\Local\\a\\b\\nvim-config\\windows_wsl_bridge\\"
+                                        L"windows_wsl_bridge-1-2.exe",
+                                        selfTemp, localAppData),
+              "standalone test rejects nested LocalAppData subdir");
         Check(!IsBridgeImagePathForSelf(L"C:\\Temp\\nvim-config\\windows_wsl_bridge\\windows_wsl_bridge-1-2.exe",
                                         selfTemp, localAppData),
               "standalone test rejects bridge outside LocalAppData");

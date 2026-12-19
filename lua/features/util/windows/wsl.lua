@@ -47,11 +47,17 @@ function M.validate_linux_nvim(bin)
     return true
   end
 
-  if bin:sub(1, 1) ~= "/" or bin:find("[ \t]") then
+  if bin:sub(1, 1) ~= "/" or bin:sub(1, 5) == "/mnt/" or bin:find("[ \t\"'\\;|&<>$`]") then
     return false
   end
 
-  return not bin:find("/../", 1, true) and not bin:match("/%.%.$")
+  if bin:find("/../", 1, true) or bin:match("/%.%.$") or bin:find("/./", 1, true) or bin:match("/%.$") then
+    return false
+  end
+
+  local base = bin:match("([^/]+)$")
+
+  return base == "nvim" or (base ~= nil and base:match("^nvim[%-%.]") ~= nil)
 end
 
 function M.validate_linux_file(path)
@@ -521,6 +527,47 @@ function M.find_neovide()
   return M.validate_local_exe(exe, "neovide.exe") and exe or nil
 end
 
+local function is_windows_apps_wt(path)
+  if type(path) ~= "string" or path == "" or has_control(path) then
+    return false
+  end
+
+  if not path:match("^%a:[/\\]") or path:find(":", 3, true) then
+    return false
+  end
+
+  local norm = vim.fs.normalize(path)
+
+  if vim.fs.basename(norm):lower() ~= "wt.exe" then
+    return false
+  end
+
+  if not WIN then
+    return true
+  end
+
+  local local_app = uv.os_getenv("LOCALAPPDATA")
+
+  if not local_app or local_app == "" or not local_app:match("^%a:[/\\]") then
+    return false
+  end
+
+  local expected_dir = vim.fs.normalize(vim.fs.joinpath(local_app, "Microsoft", "WindowsApps"))
+  local real_dir = uv.fs_realpath(expected_dir)
+
+  if not real_dir or not real_dir:match("^%a:[/\\]") then
+    return false
+  end
+
+  if vim.fs.dirname(norm):lower() ~= expected_dir:lower() then
+    return false
+  end
+
+  local st = uv.fs_lstat(norm)
+
+  return st ~= nil and (st.type == "link" or st.type == "file")
+end
+
 function M.find_wt()
   local exe = vim.fn.exepath("wt.exe")
 
@@ -528,11 +575,23 @@ function M.find_wt()
     exe = vim.fn.exepath("wt")
   end
 
-  if exe == "" then
-    return nil
+  if exe ~= "" and M.validate_local_exe(exe, "wt.exe") then
+    return exe
   end
 
-  return M.validate_local_exe(exe, "wt.exe") and exe or nil
+  if WIN then
+    local local_app = uv.os_getenv("LOCALAPPDATA")
+
+    if local_app and local_app ~= "" then
+      local alias = vim.fs.joinpath(local_app, "Microsoft", "WindowsApps", "wt.exe")
+
+      if is_windows_apps_wt(alias) then
+        return alias
+      end
+    end
+  end
+
+  return nil
 end
 
 function M.build_gui_launch(bridge_exe, opts)
@@ -595,7 +654,7 @@ function M.build_wt_command(host_nvim, script_path, opts)
 
   local wt = opts.wt_exe or M.find_wt()
 
-  if not wt or not M.validate_local_exe(wt, "wt.exe") then
+  if not wt or (not M.validate_local_exe(wt, "wt.exe") and not is_windows_apps_wt(wt)) then
     return nil, "wt.exe is not available"
   end
 
@@ -642,6 +701,10 @@ function M.build_spawn_console_args(bridge_exe, host_nvim, script_path, opts)
 
   if not M.validate_local_exe(bridge_exe) or not M.validate_local_exe(host_nvim, "nvim.exe") then
     return nil, "invalid bridge or host nvim executable"
+  end
+
+  if type(script_path) ~= "string" or not script_path:match("^%a:[/\\]") or has_control(script_path) then
+    return nil, "invalid scripts/wsl.lua path"
   end
 
   local argv = {

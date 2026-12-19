@@ -309,8 +309,8 @@ static DWORD WINAPI ReadCommandsThread(_In_opt_ LPVOID parameter)
         return EXIT_FAILED;
     }
 
-    while (result == EXIT_DONE && !gs_isReaderStopping && ReadFile(input, buffer, sizeof(buffer), &bytesRead, NULL) &&
-           bytesRead > 0)
+    while (result == EXIT_DONE && InterlockedCompareExchange(&gs_isReaderStopping, 0, 0) == 0 &&
+           ReadFile(input, buffer, sizeof(buffer), &bytesRead, NULL) && bytesRead > 0)
     {
         for (DWORD i = 0; i < bytesRead && i < sizeof(buffer); ++i)
         {
@@ -482,63 +482,12 @@ Cleanup:
     return ok;
 }
 
-_Success_(return != FALSE) static BOOL
-    ReadTokenAppContainerSid(_In_ HANDLE process, _Outptr_result_maybenull_ PTOKEN_APPCONTAINER_INFORMATION *infoOut,
-                             _Out_ DWORD *sizeOut)
-{
-    HANDLE token = NULL;
-    DWORD needed = 0;
-    PTOKEN_APPCONTAINER_INFORMATION info = NULL;
-    BOOL ok = FALSE;
-
-    *infoOut = NULL;
-    *sizeOut = 0;
-    if (!OpenProcessToken(process, TOKEN_QUERY, &token))
-    {
-        return FALSE;
-    }
-
-    GetTokenInformation(token, TokenAppContainerSid, NULL, 0, &needed);
-    if (needed == 0)
-    {
-        goto Cleanup;
-    }
-
-    info = calloc(1, needed);
-    if (info == NULL || !GetTokenInformation(token, TokenAppContainerSid, info, needed, &needed) ||
-        info->TokenAppContainer == NULL || !IsValidSid(info->TokenAppContainer))
-    {
-        goto Cleanup;
-    }
-
-    *infoOut = info;
-    *sizeOut = needed;
-    info = NULL;
-    ok = TRUE;
-
-Cleanup:
-    if (info != NULL)
-    {
-        SecureZeroMemory(info, needed);
-        free(info);
-        info = NULL;
-    }
-
-    CloseHandle(token);
-    token = NULL;
-    return ok;
-}
-
 static BOOL IsSameUserAndIntegrityProcess(_In_ HANDLE process)
 {
     PTOKEN_USER selfUser = NULL;
     PTOKEN_USER otherUser = NULL;
-    PTOKEN_APPCONTAINER_INFORMATION selfApp = NULL;
-    PTOKEN_APPCONTAINER_INFORMATION otherApp = NULL;
     DWORD selfSize = 0;
     DWORD otherSize = 0;
-    DWORD selfAppSize = 0;
-    DWORD otherAppSize = 0;
     DWORD selfRid = 0;
     DWORD otherRid = 0;
     BOOL selfAppContainer = TRUE;
@@ -553,33 +502,11 @@ static BOOL IsSameUserAndIntegrityProcess(_In_ HANDLE process)
     if (ReadTokenUser(GetCurrentProcess(), &selfUser, &selfSize) && selfUser != NULL &&
         ReadTokenUser(process, &otherUser, &otherSize) && otherUser != NULL &&
         ReadTokenIntegrityAndAppContainer(GetCurrentProcess(), &selfRid, &selfAppContainer) &&
-        ReadTokenIntegrityAndAppContainer(process, &otherRid, &otherAppContainer) &&
-        selfAppContainer == otherAppContainer && selfRid == otherRid &&
+        ReadTokenIntegrityAndAppContainer(process, &otherRid, &otherAppContainer) && !selfAppContainer &&
+        !otherAppContainer && selfRid >= SECURITY_MANDATORY_MEDIUM_RID && selfRid == otherRid &&
         EqualSid(selfUser->User.Sid, otherUser->User.Sid))
     {
-        if (!selfAppContainer)
-        {
-            same = TRUE;
-        }
-        else if (ReadTokenAppContainerSid(GetCurrentProcess(), &selfApp, &selfAppSize) && selfApp != NULL &&
-                 ReadTokenAppContainerSid(process, &otherApp, &otherAppSize) && otherApp != NULL)
-        {
-            same = EqualSid(selfApp->TokenAppContainer, otherApp->TokenAppContainer);
-        }
-    }
-
-    if (otherApp != NULL)
-    {
-        SecureZeroMemory(otherApp, otherAppSize);
-        free(otherApp);
-        otherApp = NULL;
-    }
-
-    if (selfApp != NULL)
-    {
-        SecureZeroMemory(selfApp, selfAppSize);
-        free(selfApp);
-        selfApp = NULL;
+        same = TRUE;
     }
 
     if (otherUser != NULL)
@@ -943,6 +870,14 @@ Cleanup:
     return length;
 }
 
+// The shim waits through Ctrl+C and Ctrl+Break, which reach every process of the console, and leaves them to the
+// program. A handler, not SetConsoleCtrlHandler(NULL, TRUE): that "ignore" is inherited, and the program would
+// ignore them too.
+static BOOL WINAPI WaitThroughConsoleInterrupt(_In_ DWORD controlType)
+{
+    return controlType == CTRL_C_EVENT || controlType == CTRL_BREAK_EVENT;
+}
+
 // A process in a classic console owns no window; conhost does, and only AttachConsole reaches it.
 static HWND FindConsoleWindow(_In_ DWORD processId)
 {
@@ -1020,9 +955,8 @@ Cleanup:
     return caller;
 }
 
-static BOOL IsAllowedWslUiProcess(_In_ DWORD processId, _Out_opt_ BOOL *isNeovide)
+static BOOL IsAllowedWslUiProcessHandle(_In_ HANDLE process, _Out_opt_ BOOL *isNeovide)
 {
-    HANDLE process = NULL;
     wchar_t image[SHIM_PATH_MAX_CHARS] = { 0 };
     DWORD length = ARRAYSIZE(image);
     const wchar_t *name = NULL;
@@ -1033,12 +967,6 @@ static BOOL IsAllowedWslUiProcess(_In_ DWORD processId, _Out_opt_ BOOL *isNeovid
         *isNeovide = FALSE;
     }
 
-    if (processId == 0)
-    {
-        return FALSE;
-    }
-
-    process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
     if (process == NULL)
     {
         return FALSE;
@@ -1063,8 +991,6 @@ static BOOL IsAllowedWslUiProcess(_In_ DWORD processId, _Out_opt_ BOOL *isNeovid
         }
     }
 
-    CloseHandle(process);
-    process = NULL;
     SecureZeroMemory(image, sizeof(image));
     return allowed;
 }
@@ -1166,16 +1092,34 @@ static BOOL IsBridgeImagePathForSelf(_In_opt_z_ const wchar_t *bridgeImagePath,
 
     if (NormalizeDrivePath(localAppDataDir, normLocal, ARRAYSIZE(normLocal)))
     {
+        const size_t suffixLen = 31; // "\\nvim-config\\windows_wsl_bridge"
         size_t localLen = wcslen(normLocal);
         size_t bridgeLen = wcslen(normBridge);
+        size_t appStart = 0;
+        BOOL prefixMatches = FALSE;
 
         if (localLen == 3)
         {
-            matched = bridgeLen > 3 && CompareStringOrdinal(normBridge, 3, normLocal, 3, TRUE) == CSTR_EQUAL;
+            prefixMatches = bridgeLen > 3 && CompareStringOrdinal(normBridge, 3, normLocal, 3, TRUE) == CSTR_EQUAL;
+            appStart = 3;
         }
         else if (bridgeLen > localLen + 1 && normBridge[localLen] == L'\\')
         {
-            matched = CompareStringOrdinal(normBridge, (int)localLen, normLocal, (int)localLen, TRUE) == CSTR_EQUAL;
+            prefixMatches =
+                CompareStringOrdinal(normBridge, (int)localLen, normLocal, (int)localLen, TRUE) == CSTR_EQUAL;
+            appStart = localLen + 1;
+        }
+
+        if (prefixMatches && bridgeLen > appStart + suffixLen)
+        {
+            size_t appLen = bridgeLen - suffixLen - appStart;
+            const wchar_t *appSeg = normBridge + appStart;
+
+            if (appLen > 0 && wmemchr(appSeg, L'\\', appLen) == NULL &&
+                !(appLen == 4 && CompareStringOrdinal(appSeg, 4, L"Temp", 4, TRUE) == CSTR_EQUAL))
+            {
+                matched = TRUE;
+            }
         }
     }
 
@@ -1269,7 +1213,8 @@ Cleanup:
 }
 
 // WSL-bound watcher acts only while the bound Host Neovide/Neovim (or its terminal) owns the foreground window.
-static BOOL IsOwnerForeground(_In_ DWORD ownerPid, _In_ BOOL isNeovide, _Inout_ HWND *cachedNonMatch)
+static BOOL IsOwnerForeground(_In_ DWORD ownerPid, _In_ BOOL isNeovide, _Inout_ HWND *cachedConsole,
+                              _Inout_ HWND *cachedNonMatch)
 {
     HWND foreground = GetForegroundWindow();
     DWORD fgPid = 0;
@@ -1293,6 +1238,18 @@ static BOOL IsOwnerForeground(_In_ DWORD ownerPid, _In_ BOOL isNeovide, _Inout_ 
     if (isNeovide)
     {
         return FALSE;
+    }
+
+    if (*cachedConsole != NULL)
+    {
+        if (!IsWindow(*cachedConsole))
+        {
+            *cachedConsole = NULL;
+        }
+        else if (foreground == *cachedConsole)
+        {
+            return TRUE;
+        }
     }
 
     length = GetProcessLineage(ownerPid, lineage, MAX_LINEAGE);
@@ -1321,6 +1278,11 @@ static BOOL IsOwnerForeground(_In_ DWORD ownerPid, _In_ BOOL isNeovide, _Inout_ 
     if (foreground != *cachedNonMatch)
     {
         console = FindConsoleWindow(ownerPid);
+        if (console != NULL)
+        {
+            *cachedConsole = console;
+        }
+
         if (console == foreground)
         {
             matched = TRUE;
@@ -1336,15 +1298,18 @@ Cleanup:
     return matched;
 }
 
-static int WatchIndicatorState(_In_ DWORD ownerPid, _In_ DWORD intervalMs, _In_ BOOL isWslBound, _In_ BOOL isNeovide)
+static int WatchIndicatorState(_In_ DWORD ownerPid, _In_opt_ HANDLE pinnedOwner, _In_ DWORD intervalMs,
+                               _In_ BOOL isWslBound, _In_ BOOL isNeovide)
 {
-    HANDLE owner = NULL;
+    HANDLE owner = pinnedOwner;
+    BOOL ownsHandle = FALSE;
     HANDLE reader = NULL;
     HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
     HANDLE waits[2] = { NULL, NULL };
     DWORD waitCount = 1;
     DWORD waitResult = WAIT_FAILED;
     LONG mode = MODE_NONE;
+    HWND cachedConsole = NULL;
     HWND cachedNonMatch = NULL;
     int state = 0;
     int lastState = -1;
@@ -1356,11 +1321,21 @@ static int WatchIndicatorState(_In_ DWORD ownerPid, _In_ DWORD intervalMs, _In_ 
         return EXIT_USAGE;
     }
 
-    owner = OpenProcess(SYNCHRONIZE, FALSE, ownerPid);
+    if (isWslBound && !isNeovide)
+    {
+        SetConsoleCtrlHandler(WaitThroughConsoleInterrupt, TRUE);
+    }
+
     if (owner == NULL)
     {
-        fwprintf(stderr, L"watch-input-state: process %lu not found (error %lu)\n", ownerPid, GetLastError());
-        return EXIT_FAILED;
+        owner = OpenProcess(SYNCHRONIZE, FALSE, ownerPid);
+        if (owner == NULL)
+        {
+            fwprintf(stderr, L"watch-input-state: process %lu not found (error %lu)\n", ownerPid, GetLastError());
+            return EXIT_FAILED;
+        }
+
+        ownsHandle = TRUE;
     }
 
     // Waiting on the owner is the poll's sleep and its exit test in one; the handle also pins the process, so a
@@ -1390,7 +1365,7 @@ static int WatchIndicatorState(_In_ DWORD ownerPid, _In_ DWORD intervalMs, _In_ 
 
     while (1)
     {
-        if (!isPaused && (!isWslBound || IsOwnerForeground(ownerPid, isNeovide, &cachedNonMatch)))
+        if (!isPaused && (!isWslBound || IsOwnerForeground(ownerPid, isNeovide, &cachedConsole, &cachedNonMatch)))
         {
             state = QueryIndicatorState();
             if (state != lastState)
@@ -1419,7 +1394,7 @@ static int WatchIndicatorState(_In_ DWORD ownerPid, _In_ DWORD intervalMs, _In_ 
         // Commands are taken at every wake, not only when signalled: a lost SetEvent then delays them instead
         // of losing them.
         mode = InterlockedExchange(&gs_requestedMode, MODE_NONE);
-        if (gs_isProtocolViolated)
+        if (InterlockedCompareExchange(&gs_isProtocolViolated, 0, 0) != 0)
         {
             fwprintf(stderr, L"watch-input-state: unknown command on stdin\n");
             result = EXIT_PROTOCOL;
@@ -1428,7 +1403,8 @@ static int WatchIndicatorState(_In_ DWORD ownerPid, _In_ DWORD intervalMs, _In_ 
 
         // Said, and the watcher goes on: Neovim shows the line while it runs.
         if (InterlockedExchange(&gs_isEnglishWanted, 0) &&
-            (!isWslBound || IsOwnerForeground(ownerPid, isNeovide, &cachedNonMatch)) && SetImeEnglish() != EXIT_DONE)
+            (!isWslBound || IsOwnerForeground(ownerPid, isNeovide, &cachedConsole, &cachedNonMatch)) &&
+            SetImeEnglish() != EXIT_DONE)
         {
             fwprintf(stderr, L"watch-input-state: the foreground window's IME did not take the mode in %d ms\n",
                      IME_TIMEOUT_MS);
@@ -1444,7 +1420,7 @@ static int WatchIndicatorState(_In_ DWORD ownerPid, _In_ DWORD intervalMs, _In_ 
             lastState = -1;
         }
 
-        if (gs_isInputClosed)
+        if (InterlockedCompareExchange(&gs_isInputClosed, 0, 0) != 0)
         {
             break;
         }
@@ -1453,8 +1429,11 @@ static int WatchIndicatorState(_In_ DWORD ownerPid, _In_ DWORD intervalMs, _In_ 
 Cleanup:
     StopCommandReader(reader);
     reader = NULL;
-    CloseHandle(owner);
-    owner = NULL;
+    if (ownsHandle && owner != NULL)
+    {
+        CloseHandle(owner);
+        owner = NULL;
+    }
     SecureZeroMemory(&state, sizeof(state));
     SecureZeroMemory(&lastState, sizeof(lastState));
     SecureZeroMemory(&mode, sizeof(mode));
@@ -1642,19 +1621,46 @@ Cleanup:
     return result;
 }
 
-// Whether processId is a Neovim that started no later than startedBy (its child's start). Both on one handle, which
-// keeps the id from being reused meanwhile: a process that started after the child took a dead ancestor's id.
-static BOOL IsNeovimProcess(_In_ DWORD processId, _In_ ULONGLONG startedBy)
+static BOOL IsNeovimProcessHandle(_In_ HANDLE process, _In_ ULONGLONG startedBy)
 {
     wchar_t image[SHIM_PATH_MAX_CHARS] = { 0 };
     DWORD length = ARRAYSIZE(image);
     const wchar_t *name = NULL;
-    HANDLE process = NULL;
     FILETIME creation = { 0 };
     FILETIME unusedExit = { 0 };
     FILETIME unusedKernel = { 0 };
     FILETIME unusedUser = { 0 };
     ULONGLONG started = 0;
+    BOOL isNeovim = FALSE;
+
+    if (process == NULL)
+    {
+        return FALSE;
+    }
+
+    if (IsSameUserAndIntegrityProcess(process) && QueryFullProcessImageNameW(process, 0, image, &length) &&
+        length > 0 && length < ARRAYSIZE(image) && ClassifyPath(image) == PATH_ABSOLUTE && IsLocalDrivePath(image))
+    {
+        name = wcsrchr(image, L'\\');
+        name = (name != NULL) ? name + 1 : image;
+        isNeovim = CompareStringOrdinal(name, -1, L"nvim.exe", -1, TRUE) == CSTR_EQUAL;
+    }
+
+    if (isNeovim && GetProcessTimes(process, &creation, &unusedExit, &unusedKernel, &unusedUser))
+    {
+        started = ((ULONGLONG)creation.dwHighDateTime << 32) | creation.dwLowDateTime;
+    }
+
+    isNeovim = isNeovim && started != 0 && started <= startedBy;
+    SecureZeroMemory(image, sizeof(image));
+    return isNeovim;
+}
+
+// Whether processId is a Neovim that started no later than startedBy (its child's start). Both on one handle, which
+// keeps the id from being reused meanwhile: a process that started after the child took a dead ancestor's id.
+static BOOL IsNeovimProcess(_In_ DWORD processId, _In_ ULONGLONG startedBy)
+{
+    HANDLE process = NULL;
     BOOL isNeovim = FALSE;
 
     if (processId == 0)
@@ -1668,23 +1674,9 @@ static BOOL IsNeovimProcess(_In_ DWORD processId, _In_ ULONGLONG startedBy)
         return FALSE;
     }
 
-    if (QueryFullProcessImageNameW(process, 0, image, &length) && length > 0 && length < ARRAYSIZE(image))
-    {
-        name = wcsrchr(image, L'\\');
-        name = (name != NULL) ? name + 1 : image;
-        isNeovim = CompareStringOrdinal(name, -1, L"nvim.exe", -1, TRUE) == CSTR_EQUAL;
-    }
-
-    if (isNeovim && GetProcessTimes(process, &creation, &unusedExit, &unusedKernel, &unusedUser))
-    {
-        started = ((ULONGLONG)creation.dwHighDateTime << 32) | creation.dwLowDateTime;
-    }
-
-    isNeovim = isNeovim && started != 0 && started <= startedBy;
-
+    isNeovim = IsNeovimProcessHandle(process, startedBy);
     CloseHandle(process);
     process = NULL;
-    SecureZeroMemory(image, sizeof(image));
     return isNeovim;
 }
 
@@ -2055,6 +2047,17 @@ static SHIM_RESULT CheckShimTarget(_In_opt_z_ const wchar_t *target, _In_opt_z_ 
         result = SHIM_TARGET_IS_SHIM;
         goto Cleanup;
     }
+    else
+    {
+        DWORD siblingError = GetLastError();
+
+        if (siblingError != ERROR_FILE_NOT_FOUND && siblingError != ERROR_PATH_NOT_FOUND)
+        {
+            *lastError = siblingError;
+            result = SHIM_CANNOT_RESOLVE;
+            goto Cleanup;
+        }
+    }
 
     if (!GetFileId(self, &selfId) || !GetFileId(target, &targetId))
     {
@@ -2078,12 +2081,23 @@ Cleanup:
 }
 
 // The checks that must hold for the file the shim holds open and runs, not only for its path: on no network share
-// (a directory link to one passes the drive-letter check above), and not this shim itself.
-static SHIM_RESULT CheckHeldTarget(_In_ HANDLE file, _In_opt_z_ const wchar_t *self, _Out_ DWORD *lastError)
+// (a directory link to one passes the drive-letter check above), resolves to a local .exe/.com with no ';' in its
+// directory and no sibling .shim, and is not this shim. Outputs the canonical resolved path.
+static SHIM_RESULT CheckHeldTarget(_In_ HANDLE file, _In_opt_z_ const wchar_t *self,
+                                   _Out_writes_z_(resolvedCapacity) wchar_t *resolvedOut, _In_ DWORD resolvedCapacity,
+                                   _Out_ DWORD *lastError)
 {
     FILE_REMOTE_PROTOCOL_INFO remote;
     BY_HANDLE_FILE_INFORMATION targetId;
     BY_HANDLE_FILE_INFORMATION selfId;
+    wchar_t finalPath[SHIM_PATH_MAX_CHARS] = { 0 };
+    wchar_t sibling[SHIM_PATH_MAX_CHARS] = { 0 };
+    wchar_t root[4] = { 0 };
+    const wchar_t *resolved = NULL;
+    const wchar_t *extension = NULL;
+    const wchar_t *separator = NULL;
+    DWORD finalLen = 0;
+    UINT driveType = DRIVE_UNKNOWN;
     SHIM_RESULT result = SHIM_OK;
 
     ZeroMemory(&remote, sizeof(remote));
@@ -2095,9 +2109,20 @@ static SHIM_RESULT CheckHeldTarget(_In_ HANDLE file, _In_opt_z_ const wchar_t *s
     }
 
     *lastError = ERROR_SUCCESS;
-    if (file == NULL || file == INVALID_HANDLE_VALUE || self == NULL)
+    if (resolvedOut != NULL && resolvedCapacity > 0)
+    {
+        resolvedOut[0] = L'\0';
+    }
+
+    if (file == NULL || file == INVALID_HANDLE_VALUE || self == NULL || resolvedOut == NULL || resolvedCapacity == 0)
     {
         return SHIM_BAD_ARGUMENT;
+    }
+
+    if (GetFileType(file) != FILE_TYPE_DISK)
+    {
+        result = SHIM_NOT_A_DISK_FILE;
+        goto Cleanup;
     }
 
     // Only a file a network redirector serves has a remote protocol; a local one fails the query.
@@ -2105,6 +2130,76 @@ static SHIM_RESULT CheckHeldTarget(_In_ HANDLE file, _In_opt_z_ const wchar_t *s
     {
         result = SHIM_NOT_LOCAL;
         goto Cleanup;
+    }
+
+    finalLen = GetFinalPathNameByHandleW(file, finalPath, ARRAYSIZE(finalPath), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    if (finalLen == 0 || finalLen >= ARRAYSIZE(finalPath))
+    {
+        *lastError = GetLastError();
+        result = SHIM_CANNOT_RESOLVE;
+        goto Cleanup;
+    }
+
+    resolved = finalPath;
+    if (wcsncmp(resolved, L"\\\\?\\", 4) == 0)
+    {
+        resolved += 4;
+    }
+
+    if (ClassifyPath(resolved) != PATH_ABSOLUTE)
+    {
+        result = SHIM_NOT_LOCAL;
+        goto Cleanup;
+    }
+
+    root[0] = resolved[0];
+    root[1] = L':';
+    root[2] = L'\\';
+    driveType = GetDriveTypeW(root);
+    if (driveType != DRIVE_FIXED && driveType != DRIVE_REMOVABLE && driveType != DRIVE_RAMDISK)
+    {
+        result = SHIM_NOT_LOCAL;
+        goto Cleanup;
+    }
+
+    extension = wcsrchr(resolved, L'.');
+    separator = wcsrchr(resolved, L'\\');
+    if (extension == NULL || separator == NULL || extension < separator ||
+        (CompareStringOrdinal(extension, -1, L".exe", -1, TRUE) != CSTR_EQUAL &&
+         CompareStringOrdinal(extension, -1, L".com", -1, TRUE) != CSTR_EQUAL))
+    {
+        result = SHIM_NOT_A_PROGRAM;
+        goto Cleanup;
+    }
+
+    if (wmemchr(resolved, L';', (size_t)(separator - resolved)) != NULL)
+    {
+        result = SHIM_DIRECTORY_SPLITS_PATH;
+        goto Cleanup;
+    }
+
+    if (FAILED(StringCchCopyNW(sibling, ARRAYSIZE(sibling), resolved, (size_t)(extension - resolved))) ||
+        FAILED(StringCchCatW(sibling, ARRAYSIZE(sibling), L".shim")))
+    {
+        result = SHIM_CANNOT_RESOLVE;
+        goto Cleanup;
+    }
+
+    if (GetFileAttributesW(sibling) != INVALID_FILE_ATTRIBUTES)
+    {
+        result = SHIM_TARGET_IS_SHIM;
+        goto Cleanup;
+    }
+    else
+    {
+        DWORD siblingError = GetLastError();
+
+        if (siblingError != ERROR_FILE_NOT_FOUND && siblingError != ERROR_PATH_NOT_FOUND)
+        {
+            *lastError = siblingError;
+            result = SHIM_CANNOT_RESOLVE;
+            goto Cleanup;
+        }
     }
 
     if (!GetFileInformationByHandle(file, &targetId) || !GetFileId(self, &selfId))
@@ -2118,12 +2213,26 @@ static SHIM_RESULT CheckHeldTarget(_In_ HANDLE file, _In_opt_z_ const wchar_t *s
         selfId.nFileIndexHigh == targetId.nFileIndexHigh && selfId.nFileIndexLow == targetId.nFileIndexLow)
     {
         result = SHIM_TARGET_IS_SELF;
+        goto Cleanup;
+    }
+
+    if (FAILED(StringCchCopyW(resolvedOut, resolvedCapacity, resolved)))
+    {
+        result = SHIM_CANNOT_RESOLVE;
     }
 
 Cleanup:
+    if (result != SHIM_OK && resolvedOut != NULL && resolvedCapacity > 0)
+    {
+        SecureZeroMemory(resolvedOut, resolvedCapacity * sizeof(*resolvedOut));
+    }
+
     SecureZeroMemory(&remote, sizeof(remote));
     SecureZeroMemory(&targetId, sizeof(targetId));
     SecureZeroMemory(&selfId, sizeof(selfId));
+    SecureZeroMemory(finalPath, sizeof(finalPath));
+    SecureZeroMemory(sibling, sizeof(sibling));
+    SecureZeroMemory(root, sizeof(root));
     return result;
 }
 
@@ -2164,7 +2273,9 @@ static SHIM_RESULT ReadShimTarget(_In_opt_z_ const wchar_t *shim, _In_opt_z_ con
     }
 
     *separator = L'\0';
-    file = CreateFileW(shim, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    // Refuse symlinked .shim files so the shim configuration cannot be redirected outside its directory.
+    file = CreateFileW(shim, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (file == INVALID_HANDLE_VALUE)
     {
         *lastError = GetLastError();
@@ -2172,12 +2283,17 @@ static SHIM_RESULT ReadShimTarget(_In_opt_z_ const wchar_t *shim, _In_opt_z_ con
         goto Cleanup;
     }
 
-    // A .shim swapped for a link to a pipe or a device is not a disk file.
-    if (GetFileType(file) != FILE_TYPE_DISK)
     {
-        *lastError = GetLastError();
-        result = SHIM_NOT_A_DISK_FILE;
-        goto Cleanup;
+        BY_HANDLE_FILE_INFORMATION shimInfo;
+
+        ZeroMemory(&shimInfo, sizeof(shimInfo));
+        if (GetFileType(file) != FILE_TYPE_DISK || !GetFileInformationByHandle(file, &shimInfo) ||
+            (shimInfo.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)))
+        {
+            *lastError = GetLastError();
+            result = SHIM_NOT_A_DISK_FILE;
+            goto Cleanup;
+        }
     }
 
     if (!GetFileSizeEx(file, &fileSize))
@@ -2233,31 +2349,30 @@ Cleanup:
 static const wchar_t *SkipProgramName(_In_opt_z_ const wchar_t *commandLine)
 {
     const wchar_t *cursor = commandLine;
+    BOOL inQuotes = FALSE;
 
     if (cursor == NULL)
     {
         return L"";
     }
 
-    if (*cursor == L'"')
+    while (*cursor == L' ' || *cursor == L'\t')
     {
         ++cursor;
-        while (*cursor != L'\0' && *cursor != L'"')
-        {
-            ++cursor;
-        }
+    }
 
+    while (*cursor != L'\0')
+    {
         if (*cursor == L'"')
         {
-            ++cursor;
+            inQuotes = !inQuotes;
         }
-    }
-    else
-    {
-        while (*cursor != L'\0' && *cursor != L' ' && *cursor != L'\t')
+        else if (!inQuotes && (*cursor == L' ' || *cursor == L'\t'))
         {
-            ++cursor;
+            break;
         }
+
+        ++cursor;
     }
 
     return cursor;
@@ -2330,7 +2445,7 @@ static BOOL PrependOwnDirectory(_In_opt_z_ const wchar_t *target, _Out_ DWORD *l
     }
 
     wmemcpy(path, target, directoryLength);
-    if (oldLength != 0)
+    if (oldLength > 1)
     {
         path[directoryLength] = L';';
         copied = GetEnvironmentVariableW(L"PATH", path + directoryLength + 1, oldLength);
@@ -2409,24 +2524,44 @@ static void LogShimFailure(_In_opt_z_ const wchar_t *shim, _In_opt_z_ const wcha
         goto Cleanup;
     }
 
-    // Opened to append only, every write lands at the end, whatever another shim wrote meanwhile.
+    // Opened to append only without following symlinks, every write lands at the end.
     file = CreateFileW(path, FILE_APPEND_DATA | FILE_READ_ATTRIBUTES,
-                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL,
-                       NULL);
+                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_ALWAYS,
+                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (file == INVALID_HANDLE_VALUE || GetFileType(file) != FILE_TYPE_DISK || !GetFileSizeEx(file, &size))
     {
         goto Cleanup;
     }
 
-    // Past its limit the log starts over: a line another shim writes between the two opens goes with the rest.
-    if (size.QuadPart > SHIM_LOG_MAX_BYTES)
     {
-        CloseHandle(file);
-        file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-                           TRUNCATE_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (file == INVALID_HANDLE_VALUE || GetFileType(file) != FILE_TYPE_DISK)
+        BY_HANDLE_FILE_INFORMATION logInfo;
+
+        ZeroMemory(&logInfo, sizeof(logInfo));
+        if (!GetFileInformationByHandle(file, &logInfo) ||
+            (logInfo.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)))
         {
             goto Cleanup;
+        }
+
+        // Past its limit the log starts over: reopen without following symlinks and verify the same file id.
+        if (size.QuadPart > SHIM_LOG_MAX_BYTES)
+        {
+            HANDLE truncated =
+                CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                            TRUNCATE_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+            BY_HANDLE_FILE_INFORMATION truncInfo;
+
+            ZeroMemory(&truncInfo, sizeof(truncInfo));
+            CloseHandle(file);
+            file = truncated;
+            if (file == INVALID_HANDLE_VALUE || GetFileType(file) != FILE_TYPE_DISK ||
+                !GetFileInformationByHandle(file, &truncInfo) ||
+                (truncInfo.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) ||
+                truncInfo.dwVolumeSerialNumber != logInfo.dwVolumeSerialNumber ||
+                truncInfo.nFileIndexHigh != logInfo.nFileIndexHigh || truncInfo.nFileIndexLow != logInfo.nFileIndexLow)
+            {
+                goto Cleanup;
+            }
         }
     }
 
@@ -2475,17 +2610,10 @@ static int FailShim(_In_opt_z_ const wchar_t *shim, _In_opt_z_ const wchar_t *wh
 
 // The program runs in a job that ends it with the shim; when that cannot be guaranteed, it does not run at all,
 // since a killed shim would leave it orphaned.
-// The shim waits through Ctrl+C and Ctrl+Break, which reach every process of the console, and leaves them to the
-// program. A handler, not SetConsoleCtrlHandler(NULL, TRUE): that "ignore" is inherited, and the program would
-// ignore them too.
-static BOOL WINAPI WaitThroughConsoleInterrupt(_In_ DWORD controlType)
-{
-    return controlType == CTRL_C_EVENT || controlType == CTRL_BREAK_EVENT;
-}
-
 static int RunShim(_In_opt_z_ const wchar_t *shim, _In_opt_z_ const wchar_t *self)
 {
     wchar_t target[SHIM_PATH_MAX_CHARS] = { 0 };
+    wchar_t resolvedTarget[SHIM_PATH_MAX_CHARS] = { 0 };
     const wchar_t *arguments = SkipProgramName(GetCommandLineW());
     size_t targetLength = 0;
     size_t argumentsLength = 0;
@@ -2526,14 +2654,14 @@ static int RunShim(_In_opt_z_ const wchar_t *shim, _In_opt_z_ const wchar_t *sel
         goto Cleanup;
     }
 
-    result = CheckHeldTarget(targetFile, self, &lastError);
+    result = CheckHeldTarget(targetFile, self, resolvedTarget, ARRAYSIZE(resolvedTarget), &lastError);
     if (result != SHIM_OK)
     {
         exitCode = (DWORD)FailShim(shim, DescribeShimResult(result), lastError);
         goto Cleanup;
     }
 
-    if (FAILED(StringCchLengthW(target, ARRAYSIZE(target), &targetLength)) ||
+    if (FAILED(StringCchLengthW(resolvedTarget, ARRAYSIZE(resolvedTarget), &targetLength)) ||
         FAILED(StringCchLengthW(arguments, COMMAND_LINE_MAX_CHARS, &argumentsLength)))
     {
         exitCode = (DWORD)FailShim(shim, L"command line too long", ERROR_SUCCESS);
@@ -2555,7 +2683,7 @@ static int RunShim(_In_opt_z_ const wchar_t *shim, _In_opt_z_ const wchar_t *sel
         goto Cleanup;
     }
 
-    if (FAILED(StringCchPrintfW(commandLine, size, L"\"%ls\"%ls", target, arguments)))
+    if (FAILED(StringCchPrintfW(commandLine, size, L"\"%ls\"%ls", resolvedTarget, arguments)))
     {
         exitCode = (DWORD)FailShim(shim, L"cannot build the command line", ERROR_SUCCESS);
         goto Cleanup;
@@ -2576,7 +2704,7 @@ static int RunShim(_In_opt_z_ const wchar_t *shim, _In_opt_z_ const wchar_t *sel
         goto Cleanup;
     }
 
-    if (!PrependOwnDirectory(target, &lastError))
+    if (!PrependOwnDirectory(resolvedTarget, &lastError))
     {
         exitCode = (DWORD)FailShim(shim, L"cannot put the program's directory on its PATH", lastError);
         goto Cleanup;
@@ -2643,9 +2771,9 @@ static int RunShim(_In_opt_z_ const wchar_t *shim, _In_opt_z_ const wchar_t *sel
         startup.lpAttributeList = attributes;
     }
 
-    // By full path, never searched for; suspended so it cannot run before it is in the job; with the default
-    // error mode, not the one this process set for itself.
-    wasStarted = CreateProcessW(target, commandLine, NULL, NULL, inheritedCount > 0,
+    // By canonical resolved path, never searched for; suspended so it cannot run before it is in the job; with the
+    // default error mode, not the one this process set for itself.
+    wasStarted = CreateProcessW(resolvedTarget, commandLine, NULL, NULL, inheritedCount > 0,
                                 CREATE_SUSPENDED | CREATE_DEFAULT_ERROR_MODE | EXTENDED_STARTUPINFO_PRESENT, NULL, NULL,
                                 &startup.StartupInfo, &process);
     if (!wasStarted)
@@ -2730,6 +2858,7 @@ Cleanup:
 
     SecureZeroMemory(inherited, sizeof(inherited));
     SecureZeroMemory(target, sizeof(target));
+    SecureZeroMemory(resolvedTarget, sizeof(resolvedTarget));
     SecureZeroMemory(&startup, sizeof(startup));
     SecureZeroMemory(&process, sizeof(process));
     return (int)exitCode;
@@ -2821,6 +2950,38 @@ static void LeaveCallerDirectory(void)
     SecureZeroMemory(systemDirectory, sizeof(systemDirectory));
 }
 
+static void EnableProcessMitigations(void)
+{
+    PROCESS_MITIGATION_IMAGE_LOAD_POLICY imageLoad;
+    PROCESS_MITIGATION_STRICT_HANDLE_CHECK_POLICY strictHandle;
+    PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY extPoint;
+
+    ZeroMemory(&imageLoad, sizeof(imageLoad));
+    imageLoad.NoRemoteImages = 1;
+    imageLoad.NoLowMandatoryLabelImages = 1;
+    imageLoad.PreferSystem32Images = 1;
+    SetProcessMitigationPolicy(ProcessImageLoadPolicy, &imageLoad, sizeof(imageLoad));
+
+    ZeroMemory(&strictHandle, sizeof(strictHandle));
+    strictHandle.RaiseExceptionOnInvalidHandleReference = 1;
+    strictHandle.HandleExceptionsPermanentlyEnabled = 1;
+    SetProcessMitigationPolicy(ProcessStrictHandleCheckPolicy, &strictHandle, sizeof(strictHandle));
+
+    ZeroMemory(&extPoint, sizeof(extPoint));
+    extPoint.DisableExtensionPoints = 1;
+    SetProcessMitigationPolicy(ProcessExtensionPointDisablePolicy, &extPoint, sizeof(extPoint));
+
+#if !defined(__SANITIZE_ADDRESS__)
+    {
+        PROCESS_MITIGATION_DYNAMIC_CODE_POLICY dynamicCode;
+
+        ZeroMemory(&dynamicCode, sizeof(dynamicCode));
+        dynamicCode.ProhibitDynamicCode = 1;
+        SetProcessMitigationPolicy(ProcessDynamicCodePolicy, &dynamicCode, sizeof(dynamicCode));
+    }
+#endif
+}
+
 // tests/windows_ime_helper/unit.c and fuzz.c include this file for its functions and bring their own entry point.
 #ifndef WINDOWS_IME_HELPER_NO_MAIN
 int main(int argc, char **argv)
@@ -2833,6 +2994,7 @@ int main(int argc, char **argv)
     DWORD intervalMs = 0;
     DWORD processId = 0;
     DWORD loadingError = ERROR_SUCCESS;
+    HANDLE pinnedProcess = NULL;
     SHIM_RESULT shimResult = SHIM_NOT_A_SHIM;
     int exitCode = EXIT_USAGE;
 
@@ -2841,6 +3003,7 @@ int main(int argc, char **argv)
 
     // No system error dialog may block a helper nobody looks at.
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
+    EnableProcessMitigations();
 
     // Whatever Windows loads for this process from here on comes from System32: not from the current directory,
     // PATH or beside this program. Its own imports are bound there by the linker (/DEPENDENTLOADFLAG:0x800).
@@ -2894,20 +3057,26 @@ int main(int argc, char **argv)
         {
             exitCode = PrintUsage();
         }
-        else if (!IsAllowedWslUiProcess(ownerPid, &isNeovide))
-        {
-            fwprintf(stderr, L"wsl-watch-input-state: process %lu is not a running Neovide or Neovim of this user\n",
-                     ownerPid);
-            exitCode = EXIT_FAILED;
-        }
-        else if (!IsBoundWslUiProcess(ownerPid, isNeovide))
-        {
-            fwprintf(stderr, L"wsl-watch-input-state: process %lu does not belong to this WSL session\n", ownerPid);
-            exitCode = EXIT_NOT_NEOVIM;
-        }
         else
         {
-            exitCode = (PrepareStdout()) ? WatchIndicatorState(ownerPid, intervalMs, TRUE, isNeovide) : EXIT_FAILED;
+            pinnedProcess = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, ownerPid);
+            if (pinnedProcess == NULL || !IsAllowedWslUiProcessHandle(pinnedProcess, &isNeovide))
+            {
+                fwprintf(stderr,
+                         L"wsl-watch-input-state: process %lu is not a running Neovide or Neovim of this user\n",
+                         ownerPid);
+                exitCode = EXIT_FAILED;
+            }
+            else if (!IsBoundWslUiProcess(ownerPid, isNeovide))
+            {
+                fwprintf(stderr, L"wsl-watch-input-state: process %lu does not belong to this WSL session\n", ownerPid);
+                exitCode = EXIT_NOT_NEOVIM;
+            }
+            else
+            {
+                exitCode = (PrepareStdout()) ? WatchIndicatorState(ownerPid, pinnedProcess, intervalMs, TRUE, isNeovide)
+                                             : EXIT_FAILED;
+            }
         }
 
         goto Cleanup;
@@ -2956,7 +3125,7 @@ int main(int argc, char **argv)
         }
         else
         {
-            exitCode = (PrepareStdout()) ? WatchIndicatorState(ownerPid, intervalMs, FALSE, FALSE) : EXIT_FAILED;
+            exitCode = (PrepareStdout()) ? WatchIndicatorState(ownerPid, NULL, intervalMs, FALSE, FALSE) : EXIT_FAILED;
         }
     }
     else if (IsCommand(argc, argv, "raise-window", 3))
@@ -2966,16 +3135,20 @@ int main(int argc, char **argv)
         {
             exitCode = PrintUsage();
         }
-        else if (!IsNeovimProcess(processId, MAXULONGLONG))
-        {
-            // Neovim raises a Neovim (scripts/open-at.lua); for any other process this would be a way to put a
-            // window of one's choosing in front of the user.
-            fwprintf(stderr, L"raise-window: process %lu is not a running Neovim\n", processId);
-            exitCode = EXIT_FAILED;
-        }
         else
         {
-            exitCode = RaiseProcessLineage(processId);
+            pinnedProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, processId);
+            if (pinnedProcess == NULL || !IsNeovimProcessHandle(pinnedProcess, MAXULONGLONG))
+            {
+                // Neovim raises a Neovim (scripts/open-at.lua); for any other process this would be a way to put a
+                // window of one's choosing in front of the user.
+                fwprintf(stderr, L"raise-window: process %lu is not a running Neovim\n", processId);
+                exitCode = EXIT_FAILED;
+            }
+            else
+            {
+                exitCode = RaiseProcessLineage(processId);
+            }
         }
     }
     else
@@ -2984,6 +3157,12 @@ int main(int argc, char **argv)
     }
 
 Cleanup:
+    if (pinnedProcess != NULL)
+    {
+        CloseHandle(pinnedProcess);
+        pinnedProcess = NULL;
+    }
+
     SecureZeroMemory(self, sizeof(self));
     SecureZeroMemory(shim, sizeof(shim));
     return exitCode;

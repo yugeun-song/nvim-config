@@ -44,7 +44,7 @@ $env:ASAN_OPTIONS = "halt_on_error=1:detect_leaks=0"
 
 if ($format) { Step "clang-format (native/.clang-format)" { & $format --dry-run --Werror --style=file:$style $src } }
 else { $results.Add("SKIP clang-format: not found (Visual Studio's C++ Clang tools, or LLVM on PATH)") }
-Step "cl /W4 /WX /sdl /analyze, link /WX" { cl /nologo /O2 /MT /W4 /WX /sdl /analyze /analyze:external- /guard:cf /Fewindows_ime_helper.exe $src /link /WX /guard:cf /DEPENDENTLOADFLAG:0x800 /CETCOMPAT }
+Step "cl /W4 /WX /sdl /analyze, link /WX" { cl /nologo /O2 /MT /GS /W4 /WX /sdl /analyze /analyze:external- /guard:cf /Fewindows_ime_helper.exe $src /link /WX /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT /guard:cf /DEPENDENTLOADFLAG:0x800 /CETCOMPAT }
 if ($clang) {
   Step "clang -Wall -Wextra -Werror (MSVC target)" { & $clang --target=x86_64-pc-windows-msvc -O2 -fms-runtime-lib=static -Wall -Wextra -Werror -o windows_ime_helper-clang.exe $src }
   Step "clang --analyze" { & $clang --target=x86_64-pc-windows-msvc --analyze -Wall -Wextra -Werror $src }

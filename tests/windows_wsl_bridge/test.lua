@@ -53,6 +53,11 @@ for _, argv in ipairs({
   check(r.code == 4, ("neovide mode %s refused from nvim.exe: exit %d"):format(argv[2], r.code))
 end
 
+-- Spoofed nvim.exe copy in temp dir (different binary than parent nvim.exe) must be refused by PinHostNvimForParent.
+local spoofed_nvim = vim.fs.joinpath(root, "nvim.exe")
+
+assert(vim.uv.fs_copyfile(cmd_exe, spoofed_nvim))
+
 -- run-tui argument validation.
 for _, case in ipairs({
   { { "run-tui" }, "missing args" },
@@ -62,8 +67,11 @@ for _, case in ipairs({
   { { "run-tui", "arch", "relative", "nvim", win(host_nvim) }, "relative dir" },
   { { "run-tui", "arch", "/tmp\nid", "nvim", win(host_nvim) }, "dir with newline" },
   { { "run-tui", "arch", "~", "sh", win(host_nvim) }, "wsl nvim not nvim or absolute" },
+  { { "run-tui", "arch", "~", "/bin/sh", win(host_nvim) }, "wsl nvim arbitrary binary" },
+  { { "run-tui", "arch", "~", "/mnt/c/nvim/nvim", win(host_nvim) }, "wsl nvim under /mnt/" },
   { { "run-tui", "arch", "~", "/usr/../bin/nvim", win(host_nvim) }, "wsl nvim traversal" },
   { { "run-tui", "arch", "~", "nvim", win(cmd_exe) }, "host nvim is cmd.exe" },
+  { { "run-tui", "arch", "~", "nvim", win(spoofed_nvim) }, "spoofed nvim.exe not matching parent" },
   { { "run-tui", "arch", "~", "nvim", "\\\\server\\share\\nvim.exe" }, "host nvim UNC" },
   { { "run-tui", "arch", "~", "nvim", "C:\\no\\such\\nvim.exe" }, "host nvim missing" },
   { { "run-tui", "arch", "~", "nvim", win(host_nvim), "positional" }, "missing -- before files" },
@@ -80,6 +88,15 @@ local f = assert(io.open(fake_lua, "wb"))
 f:write("print('nope')\n")
 f:close()
 
+local fake_scripts_dir = vim.fs.joinpath(root, "scripts")
+
+vim.fn.mkdir(fake_scripts_dir, "p")
+local fake_wsl_lua = vim.fs.joinpath(fake_scripts_dir, "wsl.lua")
+local f2 = assert(io.open(fake_wsl_lua, "wb"))
+
+f2:write("print('nope')\n")
+f2:close()
+
 for _, case in ipairs({
   {
     { "spawn-console", win(cmd_exe), win(fake_lua), "--tui", "--distro", "arch", "--dir-b64", "fg==" },
@@ -88,6 +105,14 @@ for _, case in ipairs({
   {
     { "spawn-console", win(host_nvim), win(fake_lua), "--tui", "--distro", "arch", "--dir-b64", "fg==" },
     "script not scripts/wsl.lua",
+  },
+  {
+    { "spawn-console", win(host_nvim), win(fake_wsl_lua), "--tui", "--distro", "arch", "--dir-b64", "fg==" },
+    "fake scripts/wsl.lua outside repo",
+  },
+  {
+    { "spawn-console", win(spoofed_nvim), win(fake_wsl_lua), "--tui", "--distro", "arch", "--dir-b64", "fg==" },
+    "spoofed nvim.exe in spawn-console",
   },
 }) do
   r = run(vim.list_extend({ exe }, case[1]))

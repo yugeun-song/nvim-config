@@ -64,10 +64,18 @@ static void TestLinuxPathsAndArgs(void)
 
     Check(ValidateLinuxNvim(L"nvim"), "nvim: bare nvim");
     Check(ValidateLinuxNvim(L"/usr/bin/nvim"), "nvim: /usr/bin/nvim");
+    Check(ValidateLinuxNvim(L"/opt/nvim/nvim-0.13"), "nvim: versioned nvim-0.13");
+    Check(ValidateLinuxNvim(L"/opt/nvim/nvim.appimage"), "nvim: nvim.appimage");
     Check(!ValidateLinuxNvim(NULL), "nvim: NULL");
     Check(!ValidateLinuxNvim(L"sh"), "nvim: arbitrary bare name");
+    Check(!ValidateLinuxNvim(L"/bin/sh"), "nvim: arbitrary Linux executable");
+    Check(!ValidateLinuxNvim(L"/mnt/c/nvim/nvim"), "nvim: rejects /mnt/ interop path");
+    Check(!ValidateLinuxNvim(L"/usr/bin/nvim;id"), "nvim: rejects semicolon");
+    Check(!ValidateLinuxNvim(L"/usr/bin/nvim\"x"), "nvim: rejects quote");
+    Check(!ValidateLinuxNvim(L"/usr/bin/nvim\\x"), "nvim: rejects backslash");
     Check(!ValidateLinuxNvim(L"/usr/bin/nvim --cmd"), "nvim: space");
     Check(!ValidateLinuxNvim(L"/usr/../bin/nvim"), "nvim: /../ traversal");
+    Check(!ValidateLinuxNvim(L"/usr/./bin/nvim"), "nvim: /./ segment");
     Check(!ValidateLinuxNvim(L"/usr/.."), "nvim: trailing /..");
     Check(!ValidateLinuxNvim(L"/usr/bin/nvim\n"), "nvim: newline");
 
@@ -125,6 +133,15 @@ static void TestWindowsValidators(void)
         Check(IsAllowedHelperDirForSelf(L"C:\\Users\\user\\AppData\\Local\\nvim-data\\nvim-config\\windows_ime_helper",
                                         selfTemp, localAppData),
               "helper dir: standalone test accepts LocalAppData dir");
+        Check(!IsAllowedHelperDirForSelf(L"C:\\Users\\user\\AppData\\Local\\Temp\\nvim-config\\windows_ime_helper",
+                                         selfTemp, localAppData),
+              "helper dir: rejects LocalAppData\\Temp");
+        Check(!IsAllowedHelperDirForSelf(L"C:\\Users\\user\\AppData\\Local\\Temp\\sub\\nvim-config\\windows_ime_helper",
+                                         selfTemp, localAppData),
+              "helper dir: rejects nested LocalAppData\\Temp subdir");
+        Check(!IsAllowedHelperDirForSelf(L"C:\\Users\\user\\AppData\\Local\\a\\b\\nvim-config\\windows_ime_helper",
+                                         selfTemp, localAppData),
+              "helper dir: rejects multi-level LocalAppData subdir");
         Check(!IsAllowedHelperDirForSelf(L"C:\\Users\\user\\AppData\\Local\\..\\Temp\\nvim-config\\windows_ime_helper",
                                          selfTemp, localAppData),
               "helper dir: rejects .. traversal");

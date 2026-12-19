@@ -14,6 +14,8 @@ local SECURITY_IDENTIFICATION = 0x00010000
 local PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 local TOKEN_QUERY = 0x0008
 local TOKEN_USER = 1
+local TOKEN_INTEGRITY_LEVEL = 25
+local TOKEN_IS_APP_CONTAINER = 29
 local CP_UTF8 = 65001
 
 local declared = false
@@ -35,8 +37,13 @@ local function declare()
     "void *GetCurrentProcess(void);",
     "int OpenProcessToken(void *, uint32_t, void **);",
     "int GetTokenInformation(void *, int, void *, uint32_t, uint32_t *);",
+    "int IsValidSid(void *);",
     "uint32_t GetLengthSid(void *);",
+    "uint8_t *GetSidSubAuthorityCount(void *);",
+    "uint32_t *GetSidSubAuthority(void *, uint32_t);",
+    "int QueryFullProcessImageNameW(void *, uint32_t, uint16_t *, uint32_t *);",
     "int MultiByteToWideChar(uint32_t, uint32_t, const char *, int, uint16_t *, int);",
+    "int WideCharToMultiByte(uint32_t, uint32_t, const uint16_t *, int, char *, int, const char *, int *);",
   }) do
     pcall(ffi.cdef, declaration)
   end
@@ -55,42 +62,132 @@ local function wide(text)
   return buffer
 end
 
--- The user a process runs as, as the bytes of its SID; nil when it cannot be read.
-local function user_of(process)
+local function from_wide(wbuf, wchar_count)
+  local n = ffi.C.WideCharToMultiByte(CP_UTF8, 0, wbuf, wchar_count, nil, 0, nil, nil)
+
+  if n <= 0 then
+    return nil
+  end
+
+  local out = ffi.new("char[?]", n)
+
+  ffi.C.WideCharToMultiByte(CP_UTF8, 0, wbuf, wchar_count, out, n, nil, nil)
+
+  return ffi.string(out, n)
+end
+
+-- Token identity (user SID bytes, integrity RID, AppContainer flag) of a process; nil when unreadable.
+local function identity_of(process)
   local token = ffi.new("void *[1]")
 
   if advapi32.OpenProcessToken(process, TOKEN_QUERY, token) == 0 then
     return nil
   end
 
-  local size = ffi.new("uint32_t[1]")
+  local function read_info()
+    local size = ffi.new("uint32_t[1]")
 
-  advapi32.GetTokenInformation(token[0], TOKEN_USER, nil, 0, size)
+    advapi32.GetTokenInformation(token[0], TOKEN_USER, nil, 0, size)
+    if size[0] == 0 then
+      return nil
+    end
 
-  local info = ffi.new("uint8_t[?]", math.max(size[0], 1))
-  local ok = advapi32.GetTokenInformation(token[0], TOKEN_USER, info, size[0], size) ~= 0
+    local user_buf = ffi.new("uint8_t[?]", size[0])
+
+    if advapi32.GetTokenInformation(token[0], TOKEN_USER, user_buf, size[0], size) == 0 then
+      return nil
+    end
+
+    local sid = ffi.cast("void **", user_buf)[0]
+
+    if sid == nil or advapi32.IsValidSid(sid) == 0 then
+      return nil
+    end
+
+    local user_sid = ffi.string(sid, advapi32.GetLengthSid(sid))
+    local app_container = ffi.new("uint32_t[1]")
+
+    size[0] = 4
+    if advapi32.GetTokenInformation(token[0], TOKEN_IS_APP_CONTAINER, app_container, 4, size) == 0 then
+      return nil
+    end
+
+    size[0] = 0
+    advapi32.GetTokenInformation(token[0], TOKEN_INTEGRITY_LEVEL, nil, 0, size)
+    if size[0] == 0 then
+      return nil
+    end
+
+    local il_buf = ffi.new("uint8_t[?]", size[0])
+
+    if advapi32.GetTokenInformation(token[0], TOKEN_INTEGRITY_LEVEL, il_buf, size[0], size) == 0 then
+      return nil
+    end
+
+    local il_sid = ffi.cast("void **", il_buf)[0]
+
+    if il_sid == nil or advapi32.IsValidSid(il_sid) == 0 then
+      return nil
+    end
+
+    local count_ptr = advapi32.GetSidSubAuthorityCount(il_sid)
+
+    if count_ptr == nil or count_ptr[0] == 0 then
+      return nil
+    end
+
+    local rid_ptr = advapi32.GetSidSubAuthority(il_sid, count_ptr[0] - 1)
+
+    if rid_ptr == nil then
+      return nil
+    end
+
+    return {
+      sid = user_sid,
+      integrity = tonumber(rid_ptr[0]),
+      app_container = app_container[0] ~= 0,
+    }
+  end
+
+  local id = read_info()
 
   ffi.C.CloseHandle(token[0])
 
-  if not ok then
-    return nil
+  return id
+end
+
+local function is_local_nvim_image(process)
+  local len = ffi.new("uint32_t[1]", 1024)
+  local buf = ffi.new("uint16_t[1024]")
+
+  if ffi.C.QueryFullProcessImageNameW(process, 0, buf, len) == 0 or len[0] == 0 or len[0] >= 1024 then
+    return false
   end
 
-  local sid = ffi.cast("void **", info)[0]
+  local path = from_wide(buf, tonumber(len[0]) or 0)
 
-  return ffi.string(sid, advapi32.GetLengthSid(sid))
+  if not path or not path:match("^%a:\\") then
+    return false
+  end
+
+  return vim.fs.basename((path:gsub("\\", "/"))):lower() == "nvim.exe"
 end
 
 local function is_invalid(handle)
   return handle == nil or ffi.cast("intptr_t", handle) == -1
 end
 
--- Whether path's server runs as this user, and is process pid when one is given.
+-- Whether path's server runs as this user at the same integrity and AppContainer level, and is a local nvim.exe
+-- with process id pid when pid is given.
 ---@param path string \\.\pipe\name or \\?\pipe\name
 ---@param pid? integer
 function M.served_by_me(path, pid)
   -- jit.os, not has(): this may run in a libuv callback.
   if jit.os ~= "Windows" or type(path) ~= "string" then
+    return false
+  end
+
+  if not path:match("^\\[%.%?]\\pipe\\[^%z\\/]+$") then
     return false
   end
 
@@ -113,24 +210,32 @@ function M.served_by_me(path, pid)
 
     local server = ffi.new("uint32_t[1]")
     local known = ffi.C.GetNamedPipeServerProcessId(pipe, server) ~= 0
+    local process
+
+    -- Open the server process while the pipe handle is still open so the PID cannot be recycled meanwhile.
+    if known and (not pid or server[0] == pid) then
+      process = ffi.C.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, server[0])
+    end
 
     ffi.C.CloseHandle(pipe)
 
-    if not known or (pid and server[0] ~= pid) then
+    if not process or is_invalid(process) then
       return false
     end
 
-    local process = ffi.C.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, server[0])
-
-    if is_invalid(process) then
-      return false
-    end
-
-    local theirs = user_of(process)
+    local theirs = identity_of(process)
+    local image_ok = not pid or is_local_nvim_image(process)
 
     ffi.C.CloseHandle(process)
 
-    return theirs ~= nil and theirs == user_of(ffi.C.GetCurrentProcess())
+    local mine = identity_of(ffi.C.GetCurrentProcess())
+
+    return image_ok
+      and theirs ~= nil
+      and mine ~= nil
+      and theirs.sid == mine.sid
+      and theirs.integrity == mine.integrity
+      and theirs.app_container == mine.app_container
   end)
 
   return ok and result == true

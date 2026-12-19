@@ -19,8 +19,9 @@ local SELFTEST_TIMEOUT_MS = 5000
 local RECHECK_MS = 2000
 local RETRY_AFTER_S = 24 * 3600
 
--- cl's command lines: lua/features/util/windows/native_build.lua.
-local COMPILERS = require("features.util.windows.native_build").compilers(SRC)
+-- cl's command lines and sanitized build environment: lua/features/util/windows/native_build.lua.
+local native_build = require("features.util.windows.native_build")
+local COMPILERS = native_build.compilers(SRC)
 
 local LOAD_ERRORS = {
   [0xC0000135] = "a DLL it imports is missing",
@@ -28,8 +29,6 @@ local LOAD_ERRORS = {
   [0xC000007B] = "it is built for another machine",
   [0xC0000005] = "it crashed",
 }
-
-local BUILD_ENV = { CL = "", _CL_ = "", LINK = "", _LINK_ = "" }
 
 local exe_path, failure
 local checked_at = 0
@@ -103,7 +102,7 @@ local function valid_exe(path)
     return false
   end
 
-  local st = uv.fs_stat(path)
+  local st = uv.fs_lstat(path)
 
   return st ~= nil and st.type == "file" and st.size > 0 and vim.fs.basename(path):match(EXE_NAME) ~= nil
 end
@@ -169,7 +168,7 @@ local function prune(keep)
 
     if (name:match(EXE_NAME) and path ~= keep) or name == "windows_wsl_bridge.obj" then
       os.remove(path)
-    elseif owner and owner ~= vim.fn.getpid() and uv.kill(owner, 0) ~= 0 then
+    elseif owner and owner ~= vim.fn.getpid() and native_build.is_process_dead(owner) then
       os.remove(path)
     end
   end
@@ -237,13 +236,13 @@ local function compile(s)
       return try(i + 1)
     end
 
-    local options = { cwd = DIR, text = true, timeout = BUILD_TIMEOUT_MS, env = BUILD_ENV }
+    local options = { cwd = DIR, text = true, timeout = BUILD_TIMEOUT_MS, env = native_build.build_env() }
 
     local ok = pcall(vim.system, cmd, options, function(res)
       vim.schedule(function()
         os.remove(object)
 
-        if res.code ~= 0 or not uv.fs_stat(tmp) then
+        if res.code ~= 0 or not uv.fs_lstat(tmp) then
           return failed("build failed: " .. describe(res), res)
         end
 
@@ -251,7 +250,7 @@ local function compile(s)
         local started = pcall(
           vim.system,
           { tmp, "version" },
-          { text = true, timeout = SELFTEST_TIMEOUT_MS },
+          { cwd = DIR, text = true, timeout = SELFTEST_TIMEOUT_MS },
           function(t)
             vim.schedule(function()
               if t.code ~= 0 or t.stdout ~= want then
