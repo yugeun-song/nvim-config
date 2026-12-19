@@ -353,7 +353,7 @@ function M.after_alternate_screen(raw)
   text = text:gsub("\27%][^\7\27]*\27\\", "") -- OSC ended by ST
   text = text:gsub("\27[PX^_][^\27]*\27\\", "") -- DCS, SOS, PM, APC ended by ST
   text = text:gsub("\27%[[0-?]*[ -/]*[@-~]", "") -- CSI
-  text = text:gsub("\155[0-?]*[ -/]*[@-~]", "") -- 8-bit C1 CSI
+  text = text:gsub("\194\155[0-?]*[ -/]*[@-~]", "") -- CSI as one character, U+009B; a lone byte 155 ends others, 맛
   text = text:gsub("\27[ -~]", "") -- other two-byte escapes
 
   return (text:gsub("\r", ""))
