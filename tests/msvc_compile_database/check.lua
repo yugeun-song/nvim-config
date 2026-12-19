@@ -503,7 +503,7 @@ for name in vim.fs.dir(vim.fs.joinpath(repo, "native")) do
     native_programs[#native_programs + 1] = { source = src, tests = tests }
     same(
       native_commands[src] and native_commands[src].compilationCommand,
-      { "cl.exe", "/nologo", "/O2", "/MT", "/W4", "/WX", "/sdl", "/guard:cf", src },
+      { "cl.exe", "/nologo", "/O2", "/MT", "/GS", "/W4", "/WX", "/sdl", "/guard:cf", src },
       "native/" .. name .. ": clangd gets the build's cl switches, without its outputs and the linker's"
     )
 
