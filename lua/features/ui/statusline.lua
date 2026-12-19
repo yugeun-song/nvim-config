@@ -415,13 +415,13 @@ end
 -- snacks' picker input shows the search in its statuscolumn, and its escape (gsub("%%", "%%")) leaves every % as it
 -- is: escape every % inside the highlighted prompt and search text, leaving only the wrapper's own %#Group# and %*.
 local function sanitize_snacks_statuscolumn(code)
-  local search, prompt = code:match("^%%#SnacksPickerInputSearch#(.-)%%* %%#SnacksPickerPrompt#(.-)%%*$")
+  local search, prompt = code:match("^%%#SnacksPickerInputSearch#(.-)%%%* %%#SnacksPickerPrompt#(.-)%%%*$")
 
   if search and prompt then
     return ("%%#SnacksPickerInputSearch#%s%%* %%#SnacksPickerPrompt#%s%%*"):format(M.escape(search), M.escape(prompt))
   end
 
-  local only_prompt = code:match("^%%#SnacksPickerPrompt#(.-)%%*$")
+  local only_prompt = code:match("^%%#SnacksPickerPrompt#(.-)%%%*$")
 
   if only_prompt then
     return ("%%#SnacksPickerPrompt#%s%%*"):format(M.escape(only_prompt))
