@@ -29,7 +29,7 @@ end
 
 vim.opt.rtp:prepend(lazypath)
 
--- Windows only: matchit and netrw before the runtimepath fills, lazy's update checks when idle
+-- Windows only: matchit before the runtimepath fills, lazy's update checks when idle
 -- (lua/features/util/windows/lazy_nvim.lua).
 local on_windows = vim.fn.has("win32") == 1 and require("features.util.windows.lazy_nvim") or nil
 local early_packs = on_windows and on_windows.load_early_packs() or {}
@@ -63,6 +63,7 @@ require("lazy").setup({
     rtp = {
       disabled_plugins = {
         "gzip",
+        "netrwPlugin",
         "tarPlugin",
         "tohtml",
         "tutor",

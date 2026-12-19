@@ -64,6 +64,16 @@ vim.api.nvim_create_autocmd("BufNewFile", {
   desc = "A new file that only Windows programs read is written with CRLF, a PowerShell one in UTF-8 with a BOM",
 })
 
+-- Windows TUI: Windows' default 15.625 ms timer tick turns Snacks' 120 fps scroll and indent animations into bursts
+-- over ConPTY, and a 50 ms keycode timeout rounds up to four ticks when <Esc> is sent as raw 0x1b. Neovide keeps
+-- animations, and <leader>ua still toggles them.
+if vim.fn.has("win32") == 1 and not vim.g.neovide then
+  vim.g.snacks_animate = false
+  if not vim.env.SSH_CONNECTION and not vim.env.SSH_TTY then
+    vim.o.ttimeoutlen = 10
+  end
+end
+
 vim.o.guicursor = "n-v-c:block,i-ci-ve:ver25,r-cr:hor20,o:hor50,a:blinkwait700-blinkoff400-blinkon250-Cursor/lCursor"
 
 -- No plugin here is a remote plugin, so these provider hosts would never be used.

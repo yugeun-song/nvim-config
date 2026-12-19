@@ -1,3 +1,6 @@
+-- Bytecode cache before startup modules load (lazy.nvim enables it later).
+vim.loader.enable()
+
 -- Modified from https://github.com/LazyVim/starter (Apache-2.0). See THIRD-PARTY-NOTICES.
 -- LazyVim refuses Neovim before 0.11.2; 0.11 starts with a notice.
 if vim.fn.has("nvim-0.12") == 0 then
@@ -19,11 +22,13 @@ end
 -- require() never looks in the current directory: LuaJIT's package.path and cpath start with ./?.lua and ./?.dll
 -- (./?.so), so requiring a module that is not installed (a plugin lazy.nvim could not fetch) would run a repository's
 -- file or load its library. Neovim finds Lua modules on 'runtimepath' with a loader of its own, before these.
+local is_windows = vim.fn.has("win32") == 1
+
 for _, field in ipairs({ "path", "cpath" }) do
   local kept = {}
 
   for template in package[field]:gmatch("[^;]+") do
-    if template:match("^/") or template:match("^%a:[/\\]") or template:match("^[/\\][/\\]") then
+    if (is_windows and template:match("^%a:[/\\]")) or (not is_windows and template:match("^/")) then
       kept[#kept + 1] = template
     end
   end

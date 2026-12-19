@@ -6,10 +6,10 @@ local function runtimepath()
   return vim.opt.rtp:get() --[[@as string[] ]]
 end
 
--- :packadd resolves every 'runtimepath' entry to its full path, which costs about 20 ms more for each of matchit and
--- netrw once the plugins are on it. They load before lazy.setup instead, while it holds a few entries; lazy keeps
--- their directories on the runtimepath it resets, and the runtime's own stubs find them loaded.
----@return string[] # the directories they added, for lazy's performance.rtp.paths
+-- :packadd resolves every 'runtimepath' entry to its full path, which costs about 20 ms more for matchit once
+-- the plugins are on it. It loads before lazy.setup instead, while it holds a few entries; lazy keeps its
+-- directory on the runtimepath it resets, and the runtime's own stub finds it loaded.
+---@return string[] # the directories it added, for lazy's performance.rtp.paths
 function M.load_early_packs()
   local early_packs = {}
   local before = {}
@@ -18,7 +18,7 @@ function M.load_early_packs()
     before[dir] = true
   end
 
-  vim.cmd("silent! packadd matchit | silent! packadd netrw")
+  vim.cmd("silent! packadd matchit")
   for _, dir in ipairs(runtimepath()) do
     if not before[dir] then
       early_packs[#early_packs + 1] = dir
@@ -39,12 +39,14 @@ end
 function M.defer_update_checks()
   local IDLE_MS = 5000
   local UNFOCUSED_MS = 1000
-  -- One namespace for every wait: the checks come one at a time, an hour apart.
-  local ns = vim.api.nvim_create_namespace("lazy_update_check_when_idle")
+  local wait_seq = 0
 
   local function when_idle(fn)
     return function(...)
-      local args, done, unfocused = { ... }, false, false
+      wait_seq = wait_seq + 1
+      local ns = vim.api.nvim_create_namespace("lazy_update_check_when_idle_" .. wait_seq)
+      local args = { n = select("#", ...), ... }
+      local done, unfocused = false, false
       local timer = assert(vim.uv.new_timer())
       local autocmds = {}
       local when_quiet
@@ -56,12 +58,15 @@ function M.defer_update_checks()
 
         done = true
         vim.on_key(nil, ns)
-        timer:close()
+        if not timer:is_closing() then
+          timer:close()
+        end
+
         for _, id in ipairs(autocmds) do
           pcall(vim.api.nvim_del_autocmd, id)
         end
 
-        fn(unpack(args))
+        fn(unpack(args, 1, args.n))
       end
 
       -- Both on the main loop, made once: a key restarts the timer with nothing new to allocate.

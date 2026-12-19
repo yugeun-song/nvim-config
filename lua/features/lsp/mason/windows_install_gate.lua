@@ -41,9 +41,15 @@ function M.missing_runtime(name)
   local need = requirements.package[name]
 
   if not need then
-    -- Without the registry downloaded the kind is unknown, and only the package's own list counts.
+    -- Without the registry loaded or downloaded the kind is unknown, and only the package's own list counts.
     local ok, kind = pcall(function()
-      return require("mason-registry").get_package(name).spec.source.id:match("^pkg:(%w+)/")
+      local registry = require("mason-registry")
+
+      if #registry.get_all_package_names() == 0 then
+        return nil
+      end
+
+      return registry.get_package(name).spec.source.id:match("^pkg:(%w+)/")
     end)
 
     if ok and kind then
@@ -86,14 +92,18 @@ function M.filter_servers(servers)
     return require("mason-lspconfig.mappings").get_mason_map().lspconfig_to_package
   end)
 
+  local has_map = ok and type(map) == "table" and next(map) ~= nil
   local failures = M.failures() or {}
 
   for name, server in pairs(servers) do
-    -- Without the registry the map is empty; most servers share their package's name.
-    local package = ok and map[name] or name
-    local held = M.missing_runtime(package) or M.held_back(package, failures)
+    local managed = name ~= "*"
+      and (server == true or (type(server) == "table" and server.enabled ~= false and server.mason ~= false))
 
-    if held and (server == true or type(server) == "table") then
+    -- Without the registry the map is empty; most servers share their package's name. When the map is loaded, a
+    -- server absent from it is never installed through mason-lspconfig and needs no registry lookup.
+    local package = has_map and map[name] or (not has_map and name or nil)
+
+    if managed and package and (M.missing_runtime(package) or M.held_back(package, failures)) then
       servers[name] = vim.tbl_extend("force", type(server) == "table" and server or {}, { mason = false })
     end
   end

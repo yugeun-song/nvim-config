@@ -2,7 +2,13 @@
 -- :checkhealth config warns from it; on Windows, lua/plugins/lsp/mason.lua skips
 -- what lacks its runtime.
 return {
-  source = { npm = { "node" }, gem = { "ruby" }, nuget = { "dotnet" }, composer = { "php" } },
+  source = {
+    npm = { "node" },
+    gem = { "ruby" },
+    nuget = { "dotnet" },
+    composer = { "php" },
+    pypi = { "python", "python3" },
+  },
   package = {
     detekt = { "java" },
     ["elixir-ls"] = { "elixir" },
@@ -13,5 +19,8 @@ return {
     ["julia-lsp"] = { "julia" },
     ["kotlin-lsp"] = { "java" },
     ktlint = { "java" },
+    rdbg = { "ruby" },
+    rubocop = { "ruby" },
+    ["ruby-lsp"] = { "ruby" },
   },
 }

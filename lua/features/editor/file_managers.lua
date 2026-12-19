@@ -188,6 +188,81 @@ function M.list()
 end
 
 local probe_cache = {}
+local WIN = vim.fn.has("win32") == 1
+local probe_disk
+
+local function probe_cache_file()
+  return require("features.util.storage").path("cache", "file_manager_probe_cache.json")
+end
+
+-- Starting a file manager just to probe its flags costs 25-60 ms on every startup, so passing probes stay in
+-- stdpath("cache")/nvim-config/file_manager_probe_cache.json keyed by the binary's path, size and mtime (and, for
+-- Windows :ToolPath shims, the .shim content and its target's stat).
+local function read_probe_disk()
+  if probe_disk ~= nil then
+    return probe_disk
+  end
+
+  probe_disk = {}
+
+  local f = io.open(probe_cache_file(), "rb")
+
+  if not f then
+    return probe_disk
+  end
+
+  local text = f:read("*a")
+
+  f:close()
+
+  local ok, data = pcall(vim.json.decode, text)
+
+  if ok and type(data) == "table" then
+    probe_disk = data
+  end
+
+  return probe_disk
+end
+
+local function write_probe_disk(data)
+  local path = probe_cache_file()
+  local tmp = ("%s.%d.tmp"):format(path, vim.fn.getpid())
+
+  vim.fn.mkdir(vim.fs.dirname(path), "p")
+  if pcall(vim.fn.writefile, { vim.json.encode(data) }, tmp) then
+    if not vim.uv.fs_rename(tmp, path) then
+      os.remove(tmp)
+    end
+  end
+end
+
+local function binary_stamp(exe, st)
+  local base = ("%s:%d:%d:%d"):format(exe, st.size, st.mtime.sec, st.mtime.nsec)
+
+  if not WIN or not exe:lower():match("%.exe$") then
+    return base
+  end
+
+  local shim = exe:sub(1, -5) .. ".shim"
+  local sf = io.open(shim, "rb")
+
+  if not sf then
+    return base
+  end
+
+  local target = vim.trim((sf:read("*l") or ""):gsub("\r$", ""))
+
+  sf:close()
+
+  if target == "" then
+    return base .. "|shim:empty"
+  end
+
+  local tst = vim.uv.fs_stat(target)
+  local tstamp = tst and ("%d:%d:%d"):format(tst.size, tst.mtime.sec, tst.mtime.nsec) or "missing"
+
+  return ("%s|shim:%s|%s"):format(base, target, tstamp)
+end
 
 -- Whether adapter's program is on PATH and runnable, with the reason when it is not; cached per resolved path and stat.
 function M.probe(adapter)
@@ -198,11 +273,21 @@ function M.probe(adapter)
   end
 
   local st = vim.uv.fs_stat(exe)
-  local stamp = st and ("%s:%d:%d:%d"):format(exe, st.size, st.mtime.sec, st.mtime.nsec) or exe
+  local stamp = st and binary_stamp(exe, st) or exe
   local cached = probe_cache[adapter.name]
 
   if cached and cached.stamp == stamp then
     return cached.ok, cached.why
+  end
+
+  if st then
+    local saved = read_probe_disk()[adapter.name]
+
+    if type(saved) == "table" and saved.stamp == stamp and saved.ok == true then
+      probe_cache[adapter.name] = { stamp = stamp, ok = true, why = nil }
+
+      return true, nil
+    end
   end
 
   local ok, why = true, nil
@@ -218,6 +303,12 @@ function M.probe(adapter)
   end
 
   probe_cache[adapter.name] = { stamp = stamp, ok = ok, why = why }
+  if st and ok then
+    local disk = read_probe_disk()
+
+    disk[adapter.name] = { stamp = stamp, ok = true }
+    write_probe_disk(disk)
+  end
 
   return ok, why
 end
@@ -260,7 +351,9 @@ function M.after_alternate_screen(raw)
 
   text = text:gsub("\27%][^\7\27]*\7", "") -- OSC ended by BEL
   text = text:gsub("\27%][^\7\27]*\27\\", "") -- OSC ended by ST
+  text = text:gsub("\27[PX^_][^\27]*\27\\", "") -- DCS, SOS, PM, APC ended by ST
   text = text:gsub("\27%[[0-?]*[ -/]*[@-~]", "") -- CSI
+  text = text:gsub("\155[0-?]*[ -/]*[@-~]", "") -- 8-bit C1 CSI
   text = text:gsub("\27[ -~]", "") -- other two-byte escapes
 
   return (text:gsub("\r", ""))

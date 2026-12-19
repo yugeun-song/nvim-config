@@ -32,6 +32,12 @@ M.ENTRIES = {
   { "data", "language_server_attach_rules.json", "lsp_filter/rules.json", "language server attach rules (<leader>cL)" },
   { "data", "alive_lsp", "alive-lsp", "the Common Lisp language server and its libraries" },
   { "cache", "executable_lookup_cache.json", "which.json", "executable() and exepath() answers per PATH (Windows)" },
+  {
+    "cache",
+    "file_manager_probe_cache.json",
+    false,
+    "Open Folder file manager probe answers per binary stat",
+  },
   { "cache", "clangd_temporary_files", "clangd-tmp", "clangd's temporary files, one directory per Neovim" },
 }
 

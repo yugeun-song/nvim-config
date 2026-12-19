@@ -13,22 +13,29 @@ local M = {
   },
 }
 
-local ROOT_PATIENCE_MS = 2000
+local WIN = vim.fn.has("win32") == 1
 
 function M.offer(ctx)
   if vim.fn.executable("global") == 0 then
     return nil, "global is not on PATH"
   end
 
-  local ok, result = pcall(function()
-    return vim.system({ "global", "-p" }, { cwd = ctx.dir, text = true }):wait(ROOT_PATIENCE_MS)
-  end)
+  local gtags = vim.fs.find("GTAGS", { upward = true, path = ctx.dir, type = "file" })[1]
+  local root = gtags and vim.fs.dirname(gtags) or nil
 
-  if not ok or result.code ~= 0 then
+  if not root then
+    local env_root = vim.env.GTAGSROOT
+
+    if type(env_root) == "string" and env_root ~= "" and vim.uv.fs_stat(vim.fs.joinpath(env_root, "GTAGS")) then
+      root = env_root
+    end
+  end
+
+  if not root then
     return nil, ("no GTAGS for %s"):format(vim.fn.fnamemodify(ctx.dir, ":~"))
   end
 
-  return vim.fn.fnamemodify(vim.trim(result.stdout), ":~")
+  return vim.fn.fnamemodify(root, ":~")
 end
 
 function M.search(kind, pattern, ctx, done)
@@ -50,7 +57,7 @@ function M.search(kind, pattern, ctx, done)
     for _, line in ipairs(lines) do
       local path, lnum, text = line:match("^(.-):(%d+):(.*)$")
 
-      if path then
+      if path and not (WIN and path:match("^[/\\][/\\]")) then
         entries[#entries + 1] = {
           filename = vim.fs.normalize(path, { expand_env = false }),
           lnum = tonumber(lnum),

@@ -27,31 +27,60 @@ local function remove_replaced_parsers()
 end
 
 return {
-  "nvim-treesitter/nvim-treesitter",
-  -- A function, not init: lazy.nvim keeps one init per plugin, and lua/plugins/lang/asm.lua has nvim-treesitter's.
-  -- Each spec's opts function runs; the sweep is scheduled after LazyVim's setup has set the install directory.
-  opts = function(_, opts)
-    -- Parsers of the languages without a file in lua/plugins/lang/, which add their own. LazyVim installs its
-    -- own list too (c, bash, lua, markdown, python, ...); the lists are joined.
-    opts.ensure_installed = opts.ensure_installed or {}
-    vim.list_extend(opts.ensure_installed, {
-      "awk",
-      "css",
-      "dockerfile",
-      "erlang",
-      "git_config",
-      "git_rebase",
-      "gitattributes",
-      "gitcommit",
-      "java",
-      "julia",
-      "kconfig",
-      "kotlin",
-      "make",
-    })
+  {
+    "nvim-treesitter/nvim-treesitter",
+    -- A function, not init: lazy.nvim keeps one init per plugin, and lua/plugins/lang/asm.lua has nvim-treesitter's.
+    -- Each spec's opts function runs; the sweep is scheduled after LazyVim's setup has set the install directory.
+    opts = function(_, opts)
+      -- Parsers of the languages without a file in lua/plugins/lang/, which add their own. LazyVim installs its
+      -- own list too (c, bash, lua, markdown, python, ...); the lists are joined.
+      opts.ensure_installed = opts.ensure_installed or {}
+      vim.list_extend(opts.ensure_installed, {
+        "awk",
+        "css",
+        "dockerfile",
+        "erlang",
+        "git_config",
+        "git_rebase",
+        "gitattributes",
+        "gitcommit",
+        "java",
+        "julia",
+        "kconfig",
+        "kotlin",
+        "make",
+      })
 
-    if vim.fn.has("win32") == 1 then
-      vim.schedule(remove_replaced_parsers)
-    end
-  end,
+      if vim.fn.has("win32") == 1 then
+        vim.schedule(remove_replaced_parsers)
+      end
+    end,
+  },
+  {
+    -- Only load tag auto-closing on tag-bearing filetypes rather than every LazyFile (C, Lua, Rust, etc.).
+    "windwp/nvim-ts-autotag",
+    event = function()
+      return {}
+    end,
+    ft = {
+      "astro",
+      "glimmer",
+      "handlebars",
+      "hbs",
+      "html",
+      "javascript",
+      "javascriptreact",
+      "jsx",
+      "markdown",
+      "php",
+      "rescript",
+      "svelte",
+      "tsx",
+      "twig",
+      "typescript",
+      "typescriptreact",
+      "vue",
+      "xml",
+    },
+  },
 }

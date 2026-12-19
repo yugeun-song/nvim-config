@@ -191,13 +191,29 @@ function M.pick()
     return
   end
 
+  local cwd = vim.fn.getcwd()
   local out = { cwd_file = vim.fn.tempname(), chooser_file = vim.fn.tempname() }
-  local made, argv, env = pcall(fm.command, vim.fn.getcwd(), out)
+  local made, argv, env = pcall(fm.command, cwd, out)
 
   if not made or type(argv) ~= "table" or type(argv[1]) ~= "string" or (env ~= nil and type(env) ~= "table") then
     file_managers.report(("%s: command() gave no command (%s)"):format(fm.name, made and vim.inspect(argv) or argv))
 
     return
+  end
+
+  if vim.fn.has("win32") == 1 then
+    local exe = vim.fn.exepath(argv[1]):lower()
+
+    if (exe:match("%.cmd$") or exe:match("%.bat$")) and require("features.util.windows.cmd_arguments").unsafe(cwd) then
+      file_managers.report(
+        ("%s runs via a batch wrapper and the folder path holds characters cmd.exe interprets; not started"):format(
+          fm.name
+        ),
+        vim.log.levels.WARN
+      )
+
+      return
+    end
   end
 
   local captured = ""
@@ -315,7 +331,7 @@ function M.startup()
   vim.cmd("silent! %argdelete | silent keepalt 0file")
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
     if normalize(vim.api.nvim_buf_get_name(buf)) == normalize(dir) then
-      vim.api.nvim_buf_delete(buf, { force = true })
+      pcall(vim.api.nvim_buf_delete, buf, { force = true })
     end
   end
 
@@ -334,6 +350,14 @@ function M.startup()
       -- Snacks opens the dashboard on UIEnter (none headless); the explorer comes after it. Snacks' own handling of a
       -- directory argument is not left to do this: under Neovide the argument became a second buffer that no window
       -- showed, and no explorer opened.
+      if #vim.api.nvim_list_uis() > 0 then
+        vim.schedule(function()
+          show_new_folder(false)
+        end)
+
+        return
+      end
+
       vim.api.nvim_create_autocmd("UIEnter", {
         once = true,
         callback = function()
