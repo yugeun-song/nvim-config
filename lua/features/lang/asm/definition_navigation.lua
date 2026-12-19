@@ -1,12 +1,62 @@
 local M = { CLIENT = "clangd_asm" }
 
-local KEPT_CAPABILITIES = { "positionEncoding", "textDocumentSync", "definitionProvider", "hoverProvider" }
+local KEPT_CAPABILITIES =
+  { "positionEncoding", "textDocumentSync", "definitionProvider", "hoverProvider", "referencesProvider" }
 
 local TAG_PATTERN_SPECIALS = [[\.*$^~[]]
 
 local CLANGD_PATIENCE_MS = 2000
 
 local CSCOPE_PATIENCE_MS = 2000
+
+local GTAGS_PATIENCE_MS = 2000
+
+local RG_PATIENCE_MS = 2000
+
+local RG_MAX_RESULTS = 500
+
+local RG_MAX_COLUMNS = 500
+
+local RG_MAX_COUNT_PER_FILE = 100
+
+local MAX_COMPILE_DB_BYTES = 64 * 1024 * 1024
+
+local MAX_CLANGD_CONFIG_BYTES = 64 * 1024
+
+local C_MODE_DRIVER = "clang"
+
+local C_MODE_BASE_FLAGS = { "-x", "c", "-D__ASSEMBLER__" }
+
+local COMPILE_DB_CANDIDATES = { "compile_commands.json", "build/compile_commands.json" }
+
+local ROOT_MARKERS = {
+  ".clangd",
+  ".clang-tidy",
+  ".clang-format",
+  "compile_commands.json",
+  "compile_flags.txt",
+  "CMakeLists.txt",
+  "Makefile",
+  "Kbuild",
+  "configure.ac",
+  ".git",
+}
+
+local RG_GLOBS = { "*.S", "*.s", "*.sx", "*.asm", "*.inc", "*.h", "*.hh", "*.hpp", "*.c", "*.cc", "*.cpp" }
+
+local RG_EXCLUDED_GLOBS = {
+  ".git",
+  ".bare",
+  "tags",
+  "TAGS",
+  "cscope.out",
+  "cscope.in.out",
+  "cscope.po.out",
+  "cscope.files",
+  "GTAGS",
+  "GRTAGS",
+  "GPATH",
+}
 
 local C_TYPE_KINDS = { s = true, u = true, g = true, t = true }
 
@@ -410,7 +460,7 @@ local function cscope_hits(find, word)
   local database = M.cscope_database()
   local ok, cscope = pcall(require, "cscope")
 
-  if not database or not ok or vim.fn.executable("cscope") == 0 then
+  if not database or not ok or word == "" or word:sub(1, 1) == "-" or vim.fn.executable("cscope") == 0 then
     return {}
   end
 
@@ -428,6 +478,70 @@ local function cscope_hits(find, word)
   end
 
   return cscope.parse_output(result.stdout or "", base)
+end
+
+local function gtags_root(buf)
+  if vim.fn.executable("global") == 0 then
+    return nil
+  end
+
+  local file = vim.bo[buf].buftype == "" and vim.api.nvim_buf_get_name(buf) or ""
+  local from = file ~= "" and vim.fs.dirname(file) or vim.fn.getcwd()
+  local gtags = vim.fs.find("GTAGS", { upward = true, path = from, type = "file" })[1]
+
+  if gtags then
+    return vim.fs.dirname(gtags)
+  end
+
+  local env_root = vim.env.GTAGSROOT
+
+  if type(env_root) == "string" and env_root ~= "" and vim.uv.fs_stat(vim.fs.joinpath(env_root, "GTAGS")) then
+    return env_root
+  end
+
+  return nil
+end
+
+local function gtags_hits(flag, word, buf)
+  local root = gtags_root(buf)
+
+  if not root or word == "" or word:sub(1, 1) == "-" then
+    return {}, false
+  end
+
+  local file = vim.bo[buf].buftype == "" and vim.api.nvim_buf_get_name(buf) or ""
+  local cwd = file ~= "" and vim.fs.dirname(file) or root
+  local cmd = { "global", "--result=grep", "-a" }
+
+  if flag then
+    cmd[#cmd + 1] = flag
+  end
+
+  vim.list_extend(cmd, { "--", word })
+
+  local ran, result = pcall(function()
+    return vim.system(cmd, { cwd = cwd, text = true }):wait(GTAGS_PATIENCE_MS)
+  end)
+
+  if not ran or result.code ~= 0 then
+    return {}, true
+  end
+
+  local items = {}
+
+  for line in vim.gsplit(result.stdout or "", "\n", { trimempty = true }) do
+    local path, lnum, text = line:match("^(.-):(%d+):(.*)$")
+
+    if path and not (IS_WINDOWS and path:match("^[/\\][/\\]")) then
+      items[#items + 1] = {
+        filename = vim.fs.normalize(path, { expand_env = false }),
+        lnum = tonumber(lnum),
+        text = vim.trim(text),
+      }
+    end
+  end
+
+  return items, true
 end
 
 local NOT_EXTERNAL = { static = true, typedef = true, extern = true }
@@ -585,7 +699,13 @@ local function definition_items(buf, word, cursor)
   end
 
   local word_pattern = whole_word(word)
-  local hits = M.real_definitions(cscope_hits("g", word), word)
+  local raw_hits = cscope_hits("g", word)
+
+  if #raw_hits == 0 then
+    raw_hits = gtags_hits(nil, word, buf)
+  end
+
+  local hits = M.real_definitions(raw_hits, word)
   local includes = included_files(code)
 
   -- Outside assembler, spelling proves less: .name = is a C initializer, and C assigns as assembler defines.
@@ -703,7 +823,11 @@ local function preprocessed_items(buf, win, word, done)
   local function finish(items)
     if not finished then
       finished = true
-      timer:close()
+      if not timer:is_closing() then
+        timer:stop()
+        timer:close()
+      end
+
       done(items)
     end
   end
@@ -819,6 +943,616 @@ function M.hover()
   end)
 end
 
+-- References clangd_asm sees in the open file and its included headers, used only once preprocessed_items has
+-- already proven the cursor word is a #define macro.
+local function clangd_references(buf, win, done)
+  local client = vim.lsp.get_clients({ bufnr = buf, name = M.CLIENT })[1]
+
+  if not client or not client:supports_method("textDocument/references") then
+    return done({})
+  end
+
+  local params = vim.lsp.util.make_position_params(win, client.offset_encoding)
+
+  params.context = { includeDeclaration = true }
+
+  local finished = false
+  local timer = assert(vim.uv.new_timer())
+
+  local function finish(items)
+    if not finished then
+      finished = true
+      if not timer:is_closing() then
+        timer:stop()
+        timer:close()
+      end
+
+      done(items)
+    end
+  end
+
+  local sent, id = client:request("textDocument/references", params, function(err, result)
+    local items = {}
+
+    if not err and type(result) == "table" then
+      local locations = vim.islist(result) and result or { result }
+
+      for _, item in ipairs(vim.lsp.util.locations_to_items(locations, client.offset_encoding)) do
+        items[#items + 1] = {
+          filename = item.filename,
+          lnum = tonumber(item.lnum),
+          col = item.col and math.max(item.col - 1, 0) or nil,
+          text = vim.trim(item.text or ""),
+        }
+      end
+    end
+
+    finish(items)
+  end, buf)
+
+  if not sent then
+    return finish({})
+  end
+
+  timer:start(
+    CLANGD_PATIENCE_MS,
+    0,
+    vim.schedule_wrap(function()
+      pcall(client.cancel_request, client, id)
+      finish({})
+    end)
+  )
+end
+
+-- GAS ELF/COFF file-local labels (.Lfmt, .L0, ...) start with ".L" immediately before <cword>.
+-- Uppercase "L" excludes lowercase GAS directives (.globl, .text) without misclassifying cross-file symbols.
+local function local_label_at_cursor(line, col0, word)
+  if word:sub(1, 1) ~= "L" then
+    return false
+  end
+
+  local pos = col0 + 1
+
+  while pos > 1 and line:sub(pos - 1, pos - 1):match("[%w_]") do
+    pos = pos - 1
+  end
+
+  return pos > 1 and line:sub(pos - 1, pos - 1) == "."
+end
+
+local function buffer_occurrences(buf, pattern, include_comments)
+  local file = vim.api.nvim_buf_get_name(buf)
+  local raw = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  local scanned = include_comments and raw or blank_comments(raw)
+  local items = {}
+
+  for lnum, line in ipairs(scanned) do
+    local first = line:find(pattern)
+
+    if first then
+      items[#items + 1] = {
+        filename = file,
+        lnum = lnum,
+        col = first - 1,
+        text = vim.trim(raw[lnum] or ""),
+      }
+    end
+  end
+
+  return items
+end
+
+local function safe_project_root(buf)
+  local client = vim.lsp.get_clients({ bufnr = buf, name = M.CLIENT })[1]
+  local root = client and client.root_dir
+
+  if not root or root == "" then
+    local file = vim.api.nvim_buf_get_name(buf)
+    local found = file ~= "" and vim.fs.root(file, ROOT_MARKERS) or nil
+
+    root = found
+  end
+
+  if not root or root == "" then
+    return nil
+  end
+
+  root = vim.fs.normalize(root, { expand_env = false })
+  if IS_WINDOWS and root:match("^[/\\][/\\]") then
+    return nil
+  end
+
+  local home = vim.fs.normalize(vim.uv.os_homedir() or "", { expand_env = false })
+  local tmpdir = vim.fs.normalize(vim.uv.os_tmpdir() or "", { expand_env = false })
+
+  if root == "/" or root == home or (tmpdir ~= "" and root == tmpdir) or root:match("^%a:/?$") then
+    return nil
+  end
+
+  return root
+end
+
+local function rg_references_async(root, word, done)
+  if not root or vim.fn.executable("rg") == 0 or word == "" then
+    return done({})
+  end
+
+  local args = {
+    "rg",
+    "--color=never",
+    "--no-heading",
+    "--with-filename",
+    "--line-number",
+    "--column",
+    "--null",
+    "--fixed-strings",
+    "--word-regexp",
+    "--max-columns=" .. tostring(RG_MAX_COLUMNS),
+    "--max-count=" .. tostring(RG_MAX_COUNT_PER_FILE),
+  }
+
+  for _, excluded in ipairs(RG_EXCLUDED_GLOBS) do
+    args[#args + 1] = "--glob=!" .. excluded
+  end
+
+  for _, glob in ipairs(RG_GLOBS) do
+    args[#args + 1] = "--glob=" .. glob
+  end
+
+  vim.list_extend(args, { "--", word, root })
+
+  local lines, rest, truncated, finished = {}, "", false, false
+  local proc
+  local timer = assert(vim.uv.new_timer())
+
+  local function finish()
+    if finished then
+      return
+    end
+
+    finished = true
+    if not timer:is_closing() then
+      timer:stop()
+      timer:close()
+    end
+
+    local items = {}
+
+    for _, line in ipairs(lines) do
+      local path, lnum, col, text = line:match("^(.-)%z(%d+):(%d+):(.*)$")
+
+      if path and not (IS_WINDOWS and path:match("^[/\\][/\\]")) then
+        items[#items + 1] = {
+          filename = vim.fs.normalize(path, { expand_env = false }),
+          lnum = tonumber(lnum),
+          col = tonumber(col) - 1,
+          text = vim.trim(text),
+        }
+      end
+    end
+
+    done(items)
+  end
+
+  local ok = pcall(function()
+    proc = vim.system(args, {
+      cwd = root,
+      text = true,
+      env = { RIPGREP_CONFIG_PATH = "" },
+      stdout = function(_, data)
+        if not data or truncated then
+          return
+        end
+
+        data = rest .. data
+
+        local from = 1
+
+        while true do
+          local nl = data:find("\n", from, true)
+
+          if not nl then
+            break
+          end
+
+          lines[#lines + 1] = data:sub(from, nl - 1):gsub("\r$", "")
+          from = nl + 1
+
+          if #lines >= RG_MAX_RESULTS then
+            truncated = true
+            pcall(proc.kill, proc, "sigterm")
+
+            break
+          end
+        end
+
+        rest = truncated and "" or data:sub(from)
+      end,
+    }, function()
+      if rest ~= "" and not truncated then
+        lines[#lines + 1] = rest
+      end
+
+      vim.schedule(finish)
+    end)
+  end)
+
+  if not ok then
+    return finish()
+  end
+
+  timer:start(
+    RG_PATIENCE_MS,
+    0,
+    vim.schedule_wrap(function()
+      if proc then
+        pcall(proc.kill, proc, "sigterm")
+      end
+
+      finish()
+    end)
+  )
+end
+
+local function normalize_picker_items(items)
+  local out = {}
+
+  for _, item in ipairs(items) do
+    local lnum = tonumber(item.lnum)
+
+    if type(item.filename) == "string" and item.filename ~= "" and lnum then
+      local text = type(item.text) == "string" and hit_line(item) or ""
+
+      out[#out + 1] = {
+        filename = vim.fs.normalize(vim.fn.fnamemodify(item.filename, ":p"), { expand_env = false }),
+        lnum = lnum,
+        col = item.col,
+        text = vim.trim(text),
+      }
+    end
+  end
+
+  return out
+end
+
+function M.references()
+  local word = vim.fn.expand("<cword>")
+
+  if word == "" then
+    return
+  end
+
+  local buf, win = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
+  local cursor = vim.api.nvim_win_get_cursor(win)
+  local line = vim.api.nvim_get_current_line()
+  local raw_lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  local code = blank_comments(raw_lines)
+  local in_comment = (code[cursor[1]] or ""):sub(cursor[2] + 1, cursor[2] + 1) == " "
+  local picker = require("features.editor.code_search.results_picker")
+
+  if local_label_at_cursor(line, cursor[2], word) then
+    local label = "." .. word
+    local hits = buffer_occurrences(buf, "%." .. vim.pesc(word) .. "%f[^%w_]", in_comment)
+
+    if #hits == 0 then
+      return vim.notify(("No references found for %s"):format(label), vim.log.levels.INFO)
+    end
+
+    return picker.open("references of " .. label, hits, label)
+  end
+
+  local function show(clangd_defs, clangd_refs)
+    local has_cscope = M.cscope_database() ~= nil and vim.fn.executable("cscope") == 1
+    local indexed = has_cscope and cscope_hits("s", word) or {}
+    local has_index = has_cscope
+
+    if not has_cscope then
+      local refs, has_gtags = gtags_hits("-r", word, buf)
+
+      if has_gtags then
+        local g_defs = gtags_hits(nil, word, buf)
+        local g_syms = gtags_hits("-s", word, buf)
+
+        has_index = true
+        indexed = merged(g_defs, refs, g_syms)
+      end
+    end
+
+    local tags = tag_entries(buf, word, in_comment)
+    local own = buffer_occurrences(buf, whole_word(word), in_comment)
+    local defs = {}
+
+    for _, item in ipairs(clangd_defs) do
+      defs[#defs + 1] = {
+        filename = item.filename,
+        lnum = tonumber(item.lnum),
+        col = item.col and math.max(item.col - 1, 0) or nil,
+        text = vim.trim(item.text or ""),
+      }
+    end
+
+    local function finish(rg_hits)
+      if
+        vim.api.nvim_get_current_win() ~= win
+        or vim.api.nvim_win_get_buf(win) ~= buf
+        or not vim.deep_equal(vim.api.nvim_win_get_cursor(win), cursor)
+      then
+        return
+      end
+
+      local all = normalize_picker_items(merged(defs, clangd_refs, indexed, tags, rg_hits, own))
+
+      if #all == 0 then
+        return vim.notify(("No references found for %s"):format(word), vim.log.levels.INFO)
+      end
+
+      picker.open("references of " .. word, all, word)
+    end
+
+    if has_index then
+      return finish({})
+    end
+
+    rg_references_async(safe_project_root(buf), word, finish)
+  end
+
+  at_word(word, function(_, defs)
+    if #defs > 0 then
+      clangd_references(buf, win, function(refs)
+        show(defs, refs)
+      end)
+    else
+      show({}, {})
+    end
+  end)
+end
+
+-- Shell-style argument split matching cuda.lua for compile_commands.json entries.
+local function split_command(cmd)
+  local args, cur, quote = {}, nil, nil
+  local i, n = 1, #cmd
+
+  while i <= n do
+    local c = cmd:sub(i, i)
+
+    if quote then
+      if c == quote then
+        quote = nil
+      elseif c == "\\" and not IS_WINDOWS and quote == '"' and i < n then
+        i = i + 1
+        cur = cur .. cmd:sub(i, i)
+      else
+        cur = cur .. c
+      end
+    elseif c:match("%s") then
+      if cur then
+        args[#args + 1], cur = cur, nil
+      end
+    elseif c == '"' or (c == "'" and not IS_WINDOWS) then
+      quote, cur = c, cur or ""
+    elseif c == "\\" and not IS_WINDOWS and i < n then
+      i = i + 1
+      cur = (cur or "") .. cmd:sub(i, i)
+    else
+      cur = (cur or "") .. c
+    end
+
+    i = i + 1
+  end
+
+  if cur then
+    args[#args + 1] = cur
+  end
+
+  return args
+end
+
+local PREPROCESSOR_TAKES_NEXT = {
+  ["-I"] = true,
+  ["-isystem"] = true,
+  ["-iquote"] = true,
+  ["-D"] = true,
+  ["-U"] = true,
+  ["-include"] = true,
+  ["-imacros"] = true,
+  ["-target"] = true,
+}
+
+local PREPROCESSOR_PREFIXES = {
+  "-I",
+  "-D",
+  "-U",
+  "-isystem",
+  "-iquote",
+  "-include",
+  "-imacros",
+  "--target=",
+}
+
+local function safe_flag_value(val)
+  return type(val) == "string" and val ~= "" and not (IS_WINDOWS and val:match("^[/\\][/\\]"))
+end
+
+local function is_safe_prefixed_flag(arg)
+  for _, prefix in ipairs(PREPROCESSOR_PREFIXES) do
+    if vim.startswith(arg, prefix) and #arg > #prefix then
+      return safe_flag_value(arg:sub(#prefix + 1))
+    end
+  end
+
+  return false
+end
+
+-- Extract only safe preprocessor and target flags from a compile_commands.json entry and force C mode for clangd_asm.
+function M._c_mode_command(entry, file, root_dir)
+  local out = vim.list_extend({ C_MODE_DRIVER }, C_MODE_BASE_FLAGS)
+
+  if type(entry) == "table" then
+    local argv = type(entry.arguments) == "table" and entry.arguments
+      or (type(entry.command) == "string" and split_command(entry.command))
+      or {}
+
+    local i = 2
+
+    while i <= #argv do
+      local a = argv[i]
+
+      if type(a) == "string" then
+        if PREPROCESSOR_TAKES_NEXT[a] and safe_flag_value(argv[i + 1]) then
+          out[#out + 1] = a
+          out[#out + 1] = argv[i + 1]
+          i = i + 1
+        elseif a == "-nostdinc" or is_safe_prefixed_flag(a) then
+          out[#out + 1] = a
+        end
+      end
+
+      i = i + 1
+    end
+  elseif type(root_dir) == "string" and root_dir ~= "" and safe_flag_value(root_dir) then
+    out[#out + 1] = "-I" .. root_dir
+  end
+
+  out[#out + 1] = file
+
+  return out
+end
+
+local function clangd_configured_db(dir)
+  local cfg = vim.fs.joinpath(dir, ".clangd")
+  local st = vim.uv.fs_stat(cfg)
+
+  if not st or st.type ~= "file" or st.size > MAX_CLANGD_CONFIG_BYTES then
+    return nil
+  end
+
+  local fd = io.open(cfg, "rb")
+
+  if not fd then
+    return nil
+  end
+
+  local text = fd:read("*a")
+
+  fd:close()
+
+  local db_dir = text:match("\n%s*CompilationDatabase:%s*([^\r\n#]+)")
+    or text:match("^%s*CompilationDatabase:%s*([^\r\n#]+)")
+
+  if not db_dir then
+    return nil
+  end
+
+  db_dir = vim.trim(db_dir):gsub('^"(.*)"$', "%1"):gsub("^'(.*)'$", "%1")
+  if not safe_flag_value(db_dir) then
+    return nil
+  end
+
+  local resolved = vim.fn.isabsolutepath(db_dir) == 1 and db_dir or vim.fs.joinpath(dir, db_dir)
+
+  return vim.fs.joinpath(resolved, "compile_commands.json")
+end
+
+local function compile_db_for(file)
+  for dir in vim.fs.parents(file) do
+    local configured = clangd_configured_db(dir)
+
+    if configured then
+      local st = vim.uv.fs_stat(configured)
+
+      if st and st.type == "file" and st.size <= MAX_COMPILE_DB_BYTES then
+        return configured
+      end
+    end
+
+    for _, rel in ipairs(COMPILE_DB_CANDIDATES) do
+      local path = vim.fs.joinpath(dir, rel)
+      local st = vim.uv.fs_stat(path)
+
+      if st and st.type == "file" and st.size <= MAX_COMPILE_DB_BYTES then
+        return path
+      end
+    end
+  end
+
+  return nil
+end
+
+local function find_compile_entry_async(db, target_key, is_win, done)
+  local worker = function(db_path, wanted, win)
+    local function clean_path(raw)
+      local norm = raw:gsub("\\", "/"):gsub("/+", "/")
+      local prefix = norm:match("^%a:/") or (norm:sub(1, 1) == "/" and "/" or "")
+      local rest = norm:sub(#prefix + 1)
+      local stack = {}
+
+      for seg in rest:gmatch("[^/]+") do
+        if seg == ".." then
+          if #stack > 0 then
+            stack[#stack] = nil
+          end
+        elseif seg ~= "." then
+          stack[#stack + 1] = seg
+        end
+      end
+
+      local out = prefix .. table.concat(stack, "/")
+
+      return win and out:lower() or out
+    end
+
+    local ok, encoded = pcall(function()
+      local fd = io.open(db_path, "rb")
+
+      if not fd then
+        return ""
+      end
+
+      local text = fd:read("*a")
+
+      fd:close()
+
+      local entries = vim.json.decode(text)
+
+      if type(entries) ~= "table" then
+        return ""
+      end
+
+      for _, e in ipairs(entries) do
+        if type(e) == "table" and type(e.file) == "string" then
+          local path = e.file
+
+          if not (path:match("^/") or path:match("^%a:[/\\]")) and type(e.directory) == "string" then
+            path = e.directory .. "/" .. path
+          end
+
+          if clean_path(path) == wanted then
+            return vim.json.encode(e)
+          end
+        end
+      end
+
+      return ""
+    end)
+
+    return ok and encoded or ""
+  end
+
+  local work = vim.uv.new_work(worker, function(json)
+    vim.schedule(function()
+      if type(json) ~= "string" or json == "" then
+        return done(nil)
+      end
+
+      local ok, entry = pcall(vim.json.decode, json)
+
+      done(ok and type(entry) == "table" and entry or nil)
+    end)
+  end)
+
+  work:queue(db, target_key, is_win)
+end
+
 function M.server()
   local tmp = require("features.lang.c.clangd").private_tmp()
 
@@ -834,16 +1568,24 @@ function M.server()
     },
     cmd_env = { TMPDIR = tmp, TMP = tmp, TEMP = tmp },
     filetypes = { "asm" },
-    root_markers = {
-      ".clangd",
-      ".clang-tidy",
-      ".clang-format",
-      "compile_commands.json",
-      "compile_flags.txt",
-      "configure.ac",
-      ".git",
-    },
+    root_markers = ROOT_MARKERS,
     handlers = { ["textDocument/publishDiagnostics"] = function() end },
+    before_init = function(params, config)
+      local given = params.initializationOptions
+      local existing = type(given) == "table" and type(given.fallbackFlags) == "table" and given.fallbackFlags or {}
+      local flags = vim.list_extend(vim.deepcopy(C_MODE_BASE_FLAGS), existing)
+
+      if type(config.root_dir) == "string" and config.root_dir ~= "" and safe_flag_value(config.root_dir) then
+        flags[#flags + 1] = "-I" .. config.root_dir
+      end
+
+      local options = vim.tbl_extend("force", type(given) == "table" and given or {}, {
+        fallbackFlags = flags,
+      })
+
+      params.initializationOptions = options
+      config.init_options = options
+    end,
     on_init = function(client)
       local kept = {}
 
@@ -853,8 +1595,9 @@ function M.server()
 
       client.server_capabilities = kept
     end,
-    -- clangd reads assembler only when the project's configuration says how; else it answers every
-    -- request with an error, and has nothing to offer this buffer.
+    -- clangd reads assembler as C through fallbackFlags above, or through the project's .clangd. When a
+    -- compile_commands.json entry compiles the .S without -x c, translate its safe preprocessor flags to C mode
+    -- via compilationDatabaseChanges and re-probe once; detach only if it still cannot read the buffer.
     on_attach = function(client, buf)
       local codes = vim.lsp.protocol.ErrorCodes
       local params = {
@@ -862,20 +1605,83 @@ function M.server()
         position = { line = 0, character = 0 },
       }
 
-      client:request("textDocument/definition", params, function(err)
-        local unreadable = err and err.code ~= codes.RequestCancelled and err.code ~= codes.ContentModified
-
-        if unreadable and client.attached_buffers[buf] then
+      local function detach_if_attached()
+        if client.attached_buffers[buf] then
           vim.lsp.buf_detach_client(buf, client.id)
 
           if vim.tbl_isempty(client.attached_buffers) then
             client:stop()
           end
         end
-      end, buf)
+      end
+
+      local function probe(allow_retry)
+        if client:is_stopped() or not client.attached_buffers[buf] then
+          return
+        end
+
+        client:request("textDocument/definition", params, function(err)
+          local unreadable = err and err.code ~= codes.RequestCancelled and err.code ~= codes.ContentModified
+
+          if not unreadable then
+            return
+          end
+
+          if not allow_retry then
+            return detach_if_attached()
+          end
+
+          local file = vim.api.nvim_buf_get_name(buf)
+
+          if file == "" then
+            return detach_if_attached()
+          end
+
+          local function apply(entry)
+            if client:is_stopped() or not client.attached_buffers[buf] then
+              return
+            end
+
+            local workdir = (type(entry) == "table" and type(entry.directory) == "string" and entry.directory)
+              or client.root_dir
+              or vim.fs.dirname(file)
+
+            -- clangd's OverlayCDB keys compilationDatabaseChanges by native path separators on Windows.
+            local key_file = vim.uv.fs_realpath(file) or file
+
+            if IS_WINDOWS then
+              key_file = key_file:gsub("/", "\\")
+              workdir = workdir:gsub("/", "\\")
+            end
+
+            local cmd = M._c_mode_command(entry, key_file, client.root_dir)
+
+            client:notify("workspace/didChangeConfiguration", {
+              settings = {
+                compilationDatabaseChanges = {
+                  [key_file] = { workingDirectory = workdir, compilationCommand = cmd },
+                },
+              },
+            })
+
+            probe(false)
+          end
+
+          local db = compile_db_for(file)
+
+          if db then
+            find_compile_entry_async(db, comparable(file), IS_WINDOWS, apply)
+          else
+            apply(nil)
+          end
+        end, buf)
+      end
+
+      probe(true)
     end,
     keys = {
       { "gd", M.definition, desc = "Goto Definition" },
+      { "gr", M.references, desc = "References", nowait = true },
       { "K", M.hover, desc = "Hover" },
     },
   }
@@ -883,6 +1689,7 @@ end
 
 local function attach(buf)
   vim.keymap.set("n", "gd", M.definition, { buffer = buf, desc = "Goto Definition" })
+  vim.keymap.set("n", "gr", M.references, { buffer = buf, desc = "References", nowait = true })
   vim.keymap.set("n", "K", M.hover, { buffer = buf, desc = "Hover" })
 end
 
@@ -894,7 +1701,7 @@ function M.setup()
     callback = function(args)
       attach(args.buf)
     end,
-    desc = "gd in assembler follows clangd's preprocessor answers, tags or else cscope, then Vim's gd; K follows gd's first step",
+    desc = "gd, gr and K in assembler through clangd_asm, tags, cscope, gtags and ripgrep",
   })
 
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do

@@ -3,6 +3,10 @@
 -- built-in gf.
 local M = {}
 
+local LSP_PATIENCE_MS = 2000
+
+local COMPILE_DB_FILES = { "compile_commands.json", "compile_flags.txt" }
+
 -- File names as they are: a $NAME in one is no variable.
 local function normalize(path)
   return vim.fs.normalize(path, { expand_env = false })
@@ -10,7 +14,7 @@ end
 
 local function project_compile_db(file)
   for dir in vim.fs.parents(file) do
-    for _, name in ipairs({ "compile_commands.json", "compile_flags.txt" }) do
+    for _, name in ipairs(COMPILE_DB_FILES) do
       if vim.uv.fs_stat(dir .. "/" .. name) or vim.uv.fs_stat(dir .. "/build/" .. name) then
         return true
       end
@@ -22,12 +26,11 @@ end
 
 local function lsp_include(buf, done)
   local method = "textDocument/definition"
+  local has_db = project_compile_db(vim.api.nvim_buf_get_name(buf))
+  local is_asm = vim.bo[buf].filetype == "asm"
 
-  if
-    not project_compile_db(vim.api.nvim_buf_get_name(buf))
-    or #vim.lsp.get_clients({ bufnr = buf, method = method }) == 0
-  then
-    return done()
+  if (not has_db and not is_asm) or #vim.lsp.get_clients({ bufnr = buf, method = method }) == 0 then
+    return done(nil, nil, has_db)
   end
 
   local finished = false
@@ -36,8 +39,12 @@ local function lsp_include(buf, done)
   local function finish(path, root)
     if not finished then
       finished = true
-      timer:close()
-      done(path, root)
+      if not timer:is_closing() then
+        timer:stop()
+        timer:close()
+      end
+
+      done(path, root, has_db)
     end
   end
 
@@ -59,7 +66,7 @@ local function lsp_include(buf, done)
   end)
 
   timer:start(
-    2000,
+    LSP_PATIENCE_MS,
     0,
     vim.schedule_wrap(function()
       pcall(cancel)
@@ -196,14 +203,14 @@ local function shared_dirs(a, b)
   return n
 end
 
-local function include_targets(buf, spelled, quoted, path, root)
+local function include_targets(buf, spelled, quoted, path, root, has_db)
   local file = normalize(vim.api.nvim_buf_get_name(buf))
 
   if path then
     local real = normalize(vim.uv.fs_realpath(path) or path)
     local real_root = root and vim.uv.fs_realpath(root)
 
-    if (real_root and vim.fs.relpath(normalize(real_root), real)) or system_header(real) then
+    if (real_root and vim.fs.relpath(normalize(real_root), real)) or (has_db and system_header(real)) then
       return { path }
     end
   end
@@ -216,7 +223,7 @@ local function include_targets(buf, spelled, quoted, path, root)
 
   local found = indexed_includes(buf, spelled)
 
-  if #found == 0 and path then
+  if #found == 0 and path and has_db then
     found[1] = path
   end
 
@@ -258,7 +265,7 @@ function M.map(buf)
     local win = vim.api.nvim_get_current_win()
     local cursor = vim.api.nvim_win_get_cursor(win)
 
-    lsp_include(buf, function(path, root)
+    lsp_include(buf, function(path, root, has_db)
       if
         vim.api.nvim_get_current_win() ~= win
         or vim.api.nvim_win_get_buf(win) ~= buf
@@ -267,7 +274,7 @@ function M.map(buf)
         return
       end
 
-      local targets = include_targets(buf, spelled, delim == '"', path, root)
+      local targets = include_targets(buf, spelled, delim == '"', path, root, has_db)
 
       local function open(target)
         if target then

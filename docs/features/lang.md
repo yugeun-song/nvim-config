@@ -9,7 +9,7 @@ C and the Linux kernel first: clangd, cscope and `tags` tuned for big trees, ass
 - **clangd** (`lua/plugins/lang/c.lua`, `c/clangd.lua`): `--background-index --clang-tidy --completion-style=detailed --header-insertion=never --fallback-style=WebKit --pch-storage=disk --background-index-priority=background --limit-results=200 --limit-references=2000 --log=error -j=<all CPUs>`. It starts from PATH, Mason's `bin` first; Mason has no clangd for ARM64 or musl Linux. Its temporary files go to a private directory per Neovim under `stdpath("cache")`, removed when that Neovim exits.
 - **cscope**: cscope_maps.nvim with Telescope under `<leader>i`, loaded by its commands and keys. A query reads only the nearest `cscope.out` above the current buffer, so one tree never answers for another. cscope reads assembler as C, so `find g` drops an assembler hit only when its line proves a use and its file spells nothing else that could define the word; every hit stays when all would go.
 - **`<C-]>`** jumps through `tags` (`make tags`): the language server's `tagfunc` is cleared in C, C++, CUDA and assembler buffers. `'tags'` searches upward from the buffer and ignores the working directory.
-- **`gf` on `#include`** (`c/include_gf.lua`): with a project `compile_commands.json` or `compile_flags.txt`, clangd's header when it is in the project or a system one; else a matching `tags` entry, `cscope.out` file or `cscope.files` line (a picker when several match); else the built-in `gf`.
+- **`gf` on `#include`** (`c/include_gf.lua`): with a project `compile_commands.json` or `compile_flags.txt` (or in `asm` buffers via `clangd_asm` for headers inside the project root), clangd's header; else a matching `tags` entry, `cscope.out` file or `cscope.files` line (a picker when several match); else the built-in `gf`.
 - **All `#if` branches** (`c/all_ifdef_branches/`): `<leader>uB` colours every preprocessor branch and answers hover, definition and completion in the inactive ones through extra clangd instances (at most 8). Off by default; the choice is saved and every running Neovim follows it.
 
 ## Assembly
@@ -22,13 +22,15 @@ C and the Linux kernel first: clangd, cscope and `tags` tuned for big trees, ass
 
 - **Macro bodies** (`c/macro_body_highlighting.lua`): after `#x`, `a##b` or a macro used as an `asm` template, tree-sitter can drop a quote and swap strings and code. A `#define` body is re-parsed with those constructs masked, a function line gets lexer colours, and `asm` templates keep their assembly colours.
 
-- **`gd` and `K` in assembler** (`asm/definition_navigation.lua`), in order:
-  1. clangd's answer for a word's `#define` or on an `#include` line;
-  2. the definitions in the file itself, from `tags` or spelled on a line (label, `=`, `.set`, `.equ`, `.macro`, `.req`), alone unless `#if` or `.if` encloses them;
-  3. every place that may define the word, nearest first: the files it includes, macro calls in this file (`SYM_FUNC_ALIAS(name, ...)`), a macro of this file taking the word, all other tags, what cscope spells, functions and variables cscope finds defined at file scope in `.c` files (not `static`, no type, tag or `#define`), and macro calls at file scope (`DEFINE_PER_CPU(type, name)`);
-  4. prototypes and other tags that define nothing, then a macro's arguments elsewhere, then the built-in `gd`.
-
-  One hit jumps; several open the `<leader>i` Telescope picker. Each cscope query stops after 2 s. A `\name` operand is a `.macro` parameter and goes straight to the built-in `gd`. A second clangd (`clangd_asm`: no background index, no tidy) attaches to `asm` buffers and leaves any the project's clangd configuration cannot read as C; it offers only those two answers, no completion, tokens, formatting or diagnostics. `<leader>is` lists a symbol's uses.
+- **`gd`, `gr` and `K` in assembler** (`asm/definition_navigation.lua`):
+  - **`gd`** checks, in order:
+    1. `clangd_asm`'s answer for a word's `#define` or on an `#include` line;
+    2. the definitions in the file itself, from `tags` or spelled on a line (label, `=`, `.set`, `.equ`, `.macro`, `.req`), alone unless `#if` or `.if` encloses them;
+    3. every place that may define the word, nearest first: the files it includes, macro calls in this file (`SYM_FUNC_ALIAS(name, ...)`), a macro of this file taking the word, all other tags, what cscope (or GNU GLOBAL `GTAGS` when no `cscope.out` is present) spells, functions and variables found defined at file scope in `.c` files (not `static`, no type, tag or `#define`), and macro calls at file scope (`DEFINE_PER_CPU(type, name)`);
+    4. prototypes and other tags that define nothing, then a macro's arguments elsewhere, then the built-in `gd`.
+    One hit jumps; several open the `<leader>i` Telescope picker. Each cscope or `global` query stops after 2 s. A `\name` operand is a `.macro` parameter and goes straight to the built-in `gd`.
+  - **`gr`** (`nowait`) lists references in the Telescope picker: GAS file-local `.L*` labels search only the current buffer; other symbols combine `clangd_asm` preprocessor macro references/definitions, `cscope` (`find s`) or GNU GLOBAL (`GTAGS`) when indexed, `tags`, and — when neither `cscope.out` nor `GTAGS` is present — a bounded asynchronous `rg` search over assembly and C/C++ sources and headers under the project root plus the current buffer.
+  - **`clangd_asm`**: a second clangd (no background index, no tidy, diagnostics muted) attaches to `asm` buffers with `-x c -D__ASSEMBLER__ -I<root>` fallback flags so `#include` and `#define` work without a custom `.clangd`. When a project's `compile_commands.json` (in `.`, `build/`, or `.clangd`'s `CompilationDatabase`) compiles a `.S` file without `-x c`, `clangd_asm` translates only its safe preprocessor/target flags (`-I`, `-isystem`, `-iquote`, `-D`, `-U`, `-include`, `-imacros`, `-nostdinc`, `-target`) into C mode via `compilationDatabaseChanges` and retries once before detaching. It keeps only definition, hover and macro-scoped references, offering no completion, tokens, formatting or diagnostics. `<leader>is` remains available for direct cscope queries.
 
 ## CUDA
 
