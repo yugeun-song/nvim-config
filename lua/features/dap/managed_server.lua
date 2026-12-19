@@ -17,6 +17,8 @@ local LINUX = uv.os_uname().sysname == "Linux"
 local RETRY_MS = 250
 -- Linux: how often the socket table is read while a server starts.
 local LISTEN_POLL_MS = 50
+-- How long after its last try to connect a session may still claim its server.
+local CLAIM_MS = 5000
 -- The end of a server's error output kept for the message when it fails.
 local ERROR_TAIL = 2000
 
@@ -243,7 +245,7 @@ function M.adapter(spec)
         if servers[port] == server and not claimed[port] then
           stop(port)
         end
-      end, retries * RETRY_MS + 5000)
+      end, retries * RETRY_MS + CLAIM_MS)
     end
 
     local adapter = { type = "server", host = "127.0.0.1", port = port, options = { max_retries = retries } }
