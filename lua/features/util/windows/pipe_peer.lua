@@ -17,6 +17,7 @@ local TOKEN_USER = 1
 local TOKEN_INTEGRITY_LEVEL = 25
 local TOKEN_IS_APP_CONTAINER = 29
 local CP_UTF8 = 65001
+local MAX_IMAGE_PATH = 1024
 
 local declared = false
 local advapi32
@@ -157,10 +158,10 @@ local function identity_of(process)
 end
 
 local function is_local_nvim_image(process)
-  local len = ffi.new("uint32_t[1]", 1024)
-  local buf = ffi.new("uint16_t[1024]")
+  local len = ffi.new("uint32_t[1]", MAX_IMAGE_PATH)
+  local buf = ffi.new("uint16_t[?]", MAX_IMAGE_PATH)
 
-  if ffi.C.QueryFullProcessImageNameW(process, 0, buf, len) == 0 or len[0] == 0 or len[0] >= 1024 then
+  if ffi.C.QueryFullProcessImageNameW(process, 0, buf, len) == 0 or len[0] == 0 or len[0] >= MAX_IMAGE_PATH then
     return false
   end
 
@@ -187,7 +188,7 @@ function M.served_by_me(path, pid)
     return false
   end
 
-  if not path:match("^\\[%.%?]\\pipe\\[^%z\\/]+$") then
+  if not path:match("^\\\\[%.%?]\\pipe\\[^%z\\/]+$") then
     return false
   end
 

@@ -30,10 +30,6 @@ end
 -- user, before anything is sent: another account can create a gone Neovim's pipe name.
 local function answers(addr, pid)
   if vim.fn.has("win32") == 1 then
-    if not addr:match("^\\[%.%?]\\pipe\\nvim") then
-      return false
-    end
-
     return require("features.util.windows.pipe_peer").served_by_me(addr, pid)
   end
 
