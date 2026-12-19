@@ -39,11 +39,13 @@ foreach ($root in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths',
   }
 }
 $vs = @()
-$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-if (Test-Path $vswhere) { $vs = @(& $vswhere -all -products * -property installationPath) }
+if (${env:ProgramFiles(x86)} -match '^[A-Za-z]:[\\/]') {
+  $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+  if (Test-Path $vswhere) { $vs = @(& $vswhere -all -products * -property installationPath) }
+}
 [ordered]@{
-  machine_path = @(($machine -split ';') | Where-Object { $_ } | ForEach-Object { X $_ })
-  user_path = @(($user -split ';') | Where-Object { $_ } | ForEach-Object { X $_ })
+  machine_path = @(($machine -split ';') | Where-Object { $_ } | ForEach-Object { (X $_).Trim('"') })
+  user_path = @(($user -split ';') | Where-Object { $_ } | ForEach-Object { (X $_).Trim('"') })
   installs = @($installs)
   apppaths = $apppaths
   vs = $vs
@@ -175,6 +177,16 @@ local function missing_from_process(raw)
   return missing
 end
 
+local function system_powershell()
+  local root = vim.env.SystemRoot
+
+  if type(root) == "string" and root:match("^%a:[/\\]") and not root:find(":", 3, true) then
+    return vim.fs.joinpath(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+  end
+
+  return "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+end
+
 ---@param names string[]
 ---@param cb fun(result: table?, err: string?)
 function M.run(names, cb)
@@ -183,7 +195,7 @@ function M.run(names, cb)
   end
 
   vim.system(
-    { "powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", SCRIPT },
+    { system_powershell(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", SCRIPT },
     { text = true, timeout = 30000 },
     vim.schedule_wrap(function(res)
       local ok, raw = pcall(vim.json.decode, res.stdout or "")
@@ -225,9 +237,15 @@ function M.run(names, cb)
       end
 
       local result = { when = os.time(), found = found, missing_path = missing_from_process(raw) }
+      local tmp = ("%s.%d.tmp"):format(FILE, uv.os_getpid())
 
       vim.fn.mkdir(vim.fs.dirname(FILE), "p")
-      pcall(vim.fn.writefile, { vim.json.encode(result) }, FILE)
+      if pcall(vim.fn.writefile, { vim.json.encode(result) }, tmp) then
+        if not uv.fs_rename(tmp, FILE) then
+          os.remove(tmp)
+        end
+      end
+
       cb(result)
     end)
   )

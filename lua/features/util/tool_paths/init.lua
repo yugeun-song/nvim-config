@@ -88,9 +88,58 @@ local function add_to_path()
   vim.env.PATH = path_variable.append(path, WIN and SHIMS:gsub("/", "\\") or SHIMS)
 end
 
+-- Windows reserves these device names in every directory, with or without an extension.
+local WINDOWS_DEVICES = {
+  con = true,
+  prn = true,
+  aux = true,
+  nul = true,
+}
+
 -- A registered name: also a file name in the shims directory, so nothing that leaves it (no separator, no "..").
 local function is_valid_name(name)
-  return type(name) == "string" and name:match("^[%w][%w._+-]*$") ~= nil
+  if type(name) ~= "string" or name:match("^[%w][%w._+-]*$") == nil then
+    return false
+  end
+
+  if WIN then
+    local stem = name:match("^([^.]+)"):lower()
+
+    if WINDOWS_DEVICES[stem] or stem:match("^com[1-9]$") or stem:match("^lpt[1-9]$") then
+      return false
+    end
+  end
+
+  return true
+end
+
+local function invalidate_lookup_cache()
+  if WIN then
+    pcall(function()
+      require("features.util.windows.executable_lookup_cache").invalidate()
+    end)
+  end
+end
+
+local function copy_atomic(src, dst)
+  local tmp = ("%s.%d.tmp"):format(dst, uv.os_getpid())
+  local ok, err = uv.fs_copyfile(src, tmp)
+
+  if not ok then
+    os.remove(tmp)
+
+    return nil, err
+  end
+
+  local renamed, rerr = uv.fs_rename(tmp, dst)
+
+  if not renamed then
+    os.remove(tmp)
+
+    return nil, rerr
+  end
+
+  return true
 end
 
 -- A .shim's text, written only when it changes and then whole: written over in place, it could be read empty by a
@@ -146,7 +195,7 @@ local function make_shim(name, target, launcher)
   end
 
   -- A running shim cannot be replaced; it is the same launcher and reads the new .shim on its next start.
-  local ok, err = uv.fs_copyfile(launcher, shim)
+  local ok, err = copy_atomic(launcher, shim)
 
   if not ok and not uv.fs_stat(shim) then
     return nil, err
@@ -155,13 +204,17 @@ local function make_shim(name, target, launcher)
   return true
 end
 
+local check
+
 -- Windows: a new windows_ime_helper build becomes every shim's launcher.
 function M.refresh_shims(launcher)
   for name, target in pairs(M.read() or {}) do
-    if is_valid_name(name) then
+    if check(name, target) then
       make_shim(name, target, launcher)
     end
   end
+
+  invalidate_lookup_cache()
 end
 
 -- Windows, at startup: what an unregistration could not remove while it ran, and launchers no registration names.
@@ -169,25 +222,39 @@ end
 local function tidy_shims(tools)
   local launcher = require("features.util.windows.ime_helper").path({ build = false })
   local current = launcher and uv.fs_stat(launcher)
+  local wanted = {}
+
+  for name in pairs(tools) do
+    wanted[name:lower()] = true
+  end
 
   for file in vim.fs.dir(SHIMS) do
     local path = vim.fs.joinpath(SHIMS, file)
-    local name = file:match("^(.+)%.[eE][xX][eE]$")
+    local exe_name = file:match("^(.+)%.[eE][xX][eE]$")
+    local shim_name = file:match("^(.+)%.[sS][hH][iI][mM]$")
 
-    if file:match("%.removed$") or (name and not tools[name]) then
+    if file:match("%.removed$") or file:match("%.%d+%.tmp$") then
       os.remove(path)
-    elseif name and launcher and current then
+    elseif exe_name and not wanted[exe_name:lower()] then
+      os.remove(path)
+    elseif shim_name and not wanted[shim_name:lower()] then
+      local peer_exe = vim.fs.joinpath(SHIMS, shim_name .. ".exe")
+
+      if not uv.fs_lstat(peer_exe) then
+        os.remove(path)
+      end
+    elseif exe_name and launcher and current then
       local st = uv.fs_stat(path)
 
       if st and (st.size ~= current.size or st.mtime.sec < current.mtime.sec) then
-        uv.fs_copyfile(launcher, path)
+        copy_atomic(launcher, path)
       end
     end
   end
 end
 
 -- On Windows also what the shim refuses (native/windows_ime_helper.c), so nothing usable here exits 127 there.
-local function check(name, target)
+check = function(name, target)
   if not is_valid_name(name) then
     return nil, "a name is letters, digits and . _ + -"
   end
@@ -265,6 +332,7 @@ function M.register(name, target)
 
   ok, err = make_shim(name, target)
   add_to_path()
+  invalidate_lookup_cache()
   if WIN then
     M.watch_log()
   end
@@ -285,14 +353,18 @@ function M.unregister(name)
   write(tools)
 
   local shim = shim_of(name)
+  local exe_gone = os.remove(shim) or not uv.fs_lstat(shim)
 
-  if not os.remove(shim) and WIN and uv.fs_stat(shim) then
-    uv.fs_rename(shim, ("%s.%d.removed"):format(shim, os.time()))
+  if not exe_gone and WIN then
+    exe_gone = uv.fs_rename(shim, ("%s.%d.removed"):format(shim, os.time())) ~= nil
   end
 
-  if WIN then
+  -- Only remove .shim once the .exe is gone or renamed: a stray .exe without .shim would run as windows_ime_helper.
+  if WIN and exe_gone then
     os.remove(vim.fs.joinpath(SHIMS, name .. ".shim"))
   end
+
+  invalidate_lookup_cache()
 
   return true
 end
@@ -318,7 +390,7 @@ function M.setup()
   -- Removed by hand, or by a cleaner: made again, the .shim beside it too.
   for name, target in pairs(tools) do
     if
-      is_valid_name(name)
+      check(name, target)
       and (not uv.fs_lstat(shim_of(name)) or (WIN and not uv.fs_stat(vim.fs.joinpath(SHIMS, name .. ".shim"))))
     then
       make_shim(name, target)
@@ -330,6 +402,7 @@ function M.setup()
   end
 
   add_to_path()
+  invalidate_lookup_cache()
 
   if WIN then
     M.watch_log()

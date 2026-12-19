@@ -9,6 +9,8 @@ local minifiles_dirty = {}
 -- Buffers of files that did not exist yet: checktime would ask (W13) once they appear.
 local new_files = {}
 
+local WIN = vim.fn.has("win32") == 1
+
 -- Only buffers that reload without a question or a message; an unasked question would take the next key. The
 -- others wait for FocusGained or :checktime.
 local function checktime()
@@ -23,6 +25,8 @@ local function checktime()
       autoread = vim.go.autoread
     end
 
+    local name = vim.api.nvim_buf_get_name(buf)
+
     if
       vim.api.nvim_buf_is_loaded(buf)
       and vim.bo[buf].buftype == ""
@@ -30,8 +34,9 @@ local function checktime()
       and autoread
       and vim.bo[buf].filetype ~= "bigfile"
       and not new_files[buf]
-      and vim.api.nvim_buf_get_name(buf) ~= ""
-      and vim.uv.fs_stat(vim.api.nvim_buf_get_name(buf))
+      and name ~= ""
+      and not (WIN and name:match("^[/\\][/\\]"))
+      and vim.uv.fs_stat(name)
     then
       pcall(vim.cmd.checktime, buf)
     end
@@ -240,14 +245,18 @@ function M.setup()
   local timer = assert(vim.uv.new_timer())
 
   local function poll()
-    timer:start(POLL_INTERVAL_MS, POLL_INTERVAL_MS, vim.schedule_wrap(checktime))
+    if not timer:is_closing() then
+      timer:start(POLL_INTERVAL_MS, POLL_INTERVAL_MS, vim.schedule_wrap(checktime))
+    end
   end
 
   poll()
   vim.api.nvim_create_autocmd("FocusLost", {
     group = group,
     callback = function()
-      timer:stop()
+      if not timer:is_closing() then
+        timer:stop()
+      end
     end,
     desc = "Pause the checktime poll while unfocused",
   })

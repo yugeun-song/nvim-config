@@ -415,8 +415,14 @@ function M.setup()
       local args = { "-q", "-i", "dap", "-iex", "set pagination off" }
 
       -- Without the sysroot gdb resolves nothing past the main binary; QEMU
-      -- gets the same root by -L.
-      if config.sysroot and config.sysroot ~= "" then
+      -- gets the same root by -L. Reject control characters so -iex cannot run a second GDB command.
+      if type(config.sysroot) == "string" and config.sysroot ~= "" then
+        if config.sysroot:find("%c") then
+          notify.error("sysroot holds a control character; refusing to start gdb")
+
+          return
+        end
+
         table.insert(args, "-iex")
         table.insert(args, "set sysroot " .. config.sysroot)
       end
@@ -464,6 +470,12 @@ function M.setup()
 
     if not (type(kbl.tree) == "string" and kbl.tree ~= "" and tonumber(kbl.port)) then
       notify.error("This Linux kernel configuration names no kbuildlab tree and port; start it with :DbgLinuxKernel")
+
+      return
+    end
+
+    if kbl.tree:sub(1, 1) == "-" or kbl.tree:find("%c") then
+      notify.error("Invalid kbuildlab tree name; refusing to start")
 
       return
     end

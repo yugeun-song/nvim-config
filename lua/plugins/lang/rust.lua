@@ -10,6 +10,7 @@ return {
   },
   {
     "mrcjkb/rustaceanvim",
+    dependencies = { "neovim/nvim-lspconfig" },
     ft = { "rust" },
     -- stylua: ignore
     keys = {

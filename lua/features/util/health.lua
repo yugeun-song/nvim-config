@@ -139,6 +139,10 @@ local function changeable_folders()
     end
   end
 
+  for _, kind in ipairs({ "config", "data", "state", "cache" }) do
+    add(vim.fn.stdpath(kind))
+  end
+
   for _, dir in ipairs(require("features.util.path_variable").directories(vim.env.PATH)) do
     add(dir)
   end
@@ -149,8 +153,13 @@ local function changeable_folders()
     end
   end
 
+  local root = vim.env.SystemRoot
+  local powershell = (type(root) == "string" and root:match("^%a:[/\\]") and not root:find(":", 3, true))
+      and vim.fs.joinpath(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    or "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+
   local res = vim
-    .system({ "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ACL_SCRIPT }, {
+    .system({ powershell, "-NoProfile", "-NonInteractive", "-Command", ACL_SCRIPT }, {
       text = true,
       env = { NVIM_ACL_PATHS = table.concat(dirs, "\n") },
     })

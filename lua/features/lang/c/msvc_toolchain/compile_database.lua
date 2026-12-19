@@ -140,9 +140,11 @@ local function project_file(dir)
       if name == ".git" then
         repository = true
       elseif kind == "file" then
-        if not solution and name:match("%.slnx?$") then
+        local lower = name:lower()
+
+        if not solution and lower:match("%.slnx?$") then
           solution = vim.fs.joinpath(parent, name)
-        elseif not project and name:match("%.vcxproj$") then
+        elseif not project and lower:match("%.vcxproj$") then
           project = vim.fs.joinpath(parent, name)
         end
       end
@@ -1130,9 +1132,15 @@ function M.ensure(buf)
     return
   end
 
+  -- If our database was removed or the project file in this directory changed, revoke automatic rebuild consent so
+  -- replacing a previously authorized folder cannot trigger MSBuild unasked.
+  if not present or type(mine.project) ~= "string" or canonical(mine.project) ~= canonical(file) then
+    return disown(root, file)
+  end
+
   -- Behind when an input's mtime is not the one recorded: compared for change, not for order, so a file stamped
   -- in the future (a clock off, an archive) does not rebuild at every start.
-  local behind = not present or mine.format ~= FORMAT or toolchain_changed(mine.toolchain)
+  local behind = mine.format ~= FORMAT or toolchain_changed(mine.toolchain)
 
   for _, input in ipairs(not behind and mine.inputs or {}) do
     if type(input) ~= "table" or mtime(input.path) ~= input.mtime then
@@ -1147,7 +1155,7 @@ function M.ensure(buf)
   end
 
   -- Rebuilt unasked only while it is the file :MsvcCompileDb wrote, as its record's fingerprint says.
-  if present and not is_ours(db, mine) then
+  if not is_ours(db, mine) then
     return disown(root, file)
   end
 

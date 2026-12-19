@@ -18,9 +18,108 @@ local FORMAT = 2
 -- The line between the environment before VsDevCmd and the one after, in the capture's output.
 local MARK = "::nvim-config-vsdevcmd::"
 
--- Neovim's own variables, never taken from a record.
-local function neovim_own(name)
-  return name:upper():find("^NVIM") ~= nil
+-- Strict allowlist of MSVC and Windows SDK variables that VsDevCmd sets: prevents a tampered state file from
+-- injecting unrelated execution variables (RIPGREP_CONFIG_PATH, NODE_OPTIONS, PYTHONPATH, GIT_SSH_COMMAND, CL, ...).
+local ALLOWED_EXACT = {
+  commandprompttype = true,
+  devenvdir = true,
+  extensionsdkdir = true,
+  external_include = true,
+  fsharpinstalldir = true,
+  htmlhelpdir = true,
+  include = true,
+  lib = true,
+  libpath = true,
+  netfxsdkdir = true,
+  platform = true,
+  preferredtoolarchitecture = true,
+  ucrtversion = true,
+  universalcrtsdkdir = true,
+  vcpkg_root = true,
+  visualstudioversion = true,
+  use_x64_llvm = true,
+  llvmx64 = true,
+  llvmarm64 = true,
+}
+
+local ALLOWED_PREFIXES = {
+  "vc",
+  "vs",
+  "windows",
+  "framework",
+  "ucrt",
+  "universalcrt",
+}
+
+local PATH_LIST_VARS = {
+  include = true,
+  lib = true,
+  libpath = true,
+  external_include = true,
+  windowslibrarypath = true,
+  windowslibpath = true,
+}
+
+local SINGLE_DIR_VARS = {
+  vctoolsinstalldir = true,
+  vsinstalldir = true,
+  vcinstalldir = true,
+  devenvdir = true,
+  windowssdkdir = true,
+  universalcrtsdkdir = true,
+}
+
+local function is_local_drive_path(path)
+  return type(path) == "string"
+    and path:match("^%a:[/\\]") ~= nil
+    and not path:find(":", 3, true)
+    and not path:find("[%z\1-\31\127]")
+end
+
+local function allowed_var(name)
+  if type(name) ~= "string" or name == "" then
+    return false
+  end
+
+  local lower = name:lower()
+
+  if ALLOWED_EXACT[lower] then
+    return true
+  end
+
+  for _, prefix in ipairs(ALLOWED_PREFIXES) do
+    if vim.startswith(lower, prefix) then
+      return true
+    end
+  end
+
+  return false
+end
+
+local function sanitize_var_value(name, value)
+  if type(value) ~= "string" or value:find("[%z\1-\31\127]") then
+    return nil
+  end
+
+  local lower = name:lower()
+
+  if SINGLE_DIR_VARS[lower] then
+    return is_local_drive_path(value) and value or nil
+  end
+
+  if PATH_LIST_VARS[lower] then
+    local kept = {}
+
+    for entry in vim.gsplit(value, ";", { plain = true, trimempty = true }) do
+      if is_local_drive_path(entry) then
+        kept[#kept + 1] = entry
+      end
+    end
+
+    return #kept > 0 and table.concat(kept, ";") or nil
+  end
+
+  return value
 end
 
 local capturing = false
@@ -42,8 +141,14 @@ local function read()
 end
 
 local function write(data)
+  local tmp = ("%s.%d.tmp"):format(FILE, vim.fn.getpid())
+
   vim.fn.mkdir(vim.fs.dirname(FILE), "p")
-  pcall(vim.fn.writefile, { vim.json.encode(data) }, FILE)
+  if pcall(vim.fn.writefile, { vim.json.encode(data) }, tmp) then
+    if not uv.fs_rename(tmp, FILE) then
+      os.remove(tmp)
+    end
+  end
 end
 
 M.read = read
@@ -94,9 +199,9 @@ local function valid(data)
     return false
   end
 
-  local dir = type(data.vars) == "table" and data.vars.VCToolsInstallDir
+  local dir = type(data.vars) == "table" and data.vars.VCToolsInstallDir or nil
 
-  if type(dir) ~= "string" or not uv.fs_stat(dir) or type(data.listings) ~= "table" then
+  if type(dir) ~= "string" or not is_local_drive_path(dir) or not uv.fs_stat(dir) or type(data.listings) ~= "table" then
     return false
   end
 
@@ -114,8 +219,12 @@ end
 -- libuv's environment calls, not vim.env: no Vimscript round trip for forty variables at every start.
 local function apply(data)
   for name, value in pairs(data.vars or {}) do
-    if type(value) == "string" and not neovim_own(name) and (uv.os_getenv(name) or "") == "" then
-      uv.os_setenv(name, value)
+    if allowed_var(name) and (uv.os_getenv(name) or "") == "" then
+      local clean = sanitize_var_value(name, value)
+
+      if clean then
+        uv.os_setenv(name, clean)
+      end
     end
   end
 
@@ -127,7 +236,7 @@ local function apply(data)
   end
 
   for _, dir in ipairs(data.path or {}) do
-    if type(dir) == "string" and not have[key(dir)] then
+    if is_local_drive_path(dir) and not have[key(dir)] then
       have[key(dir)] = true
       path = require("features.util.path_variable").append(path, dir)
     end
@@ -139,7 +248,21 @@ end
 local function vswhere()
   local dir = vim.env["ProgramFiles(x86)"]
 
-  return dir and vim.fs.joinpath(dir, "Microsoft Visual Studio", "Installer", "vswhere.exe")
+  if not is_local_drive_path(dir) then
+    return nil
+  end
+
+  return vim.fs.joinpath(dir, "Microsoft Visual Studio", "Installer", "vswhere.exe")
+end
+
+local function system_cmd_exe()
+  local root = vim.env.SystemRoot
+
+  if is_local_drive_path(root) then
+    return vim.fs.joinpath(root, "System32", "cmd.exe")
+  end
+
+  return "C:\\Windows\\System32\\cmd.exe"
 end
 
 local function arch()
@@ -211,6 +334,14 @@ function M.capture(cb)
     local devcmd = vim.fs.joinpath(vs.installationPath, "Common7", "Tools", "VsDevCmd.bat")
     local a = arch()
 
+    if not is_local_drive_path(devcmd) or devcmd:find('["\r\n]') then
+      vim.schedule(function()
+        done(nil, "Visual Studio installation path is invalid")
+      end)
+
+      return
+    end
+
     -- The rest touches Vimscript functions, which a process callback may not call directly.
     vim.schedule(function()
       local script = vim.fn.tempname() .. ".cmd"
@@ -234,7 +365,7 @@ function M.capture(cb)
         "@set",
       }, script)
 
-      vim.system({ "cmd", "/d", "/c", script }, { text = true }, function(dev)
+      vim.system({ system_cmd_exe(), "/d", "/c", script }, { text = true }, function(dev)
         vim.schedule(function()
           os.remove(script)
 
@@ -242,7 +373,7 @@ function M.capture(cb)
           local at = out:find(MARK, 1, true)
           local after = parse_set(at and out:sub(at + #MARK) or "")
 
-          if dev.code ~= 0 or not at or not after.VCToolsInstallDir then
+          if dev.code ~= 0 or not at or not is_local_drive_path(after.VCToolsInstallDir) then
             return done(nil, "VsDevCmd did not set up the MSVC tools")
           end
 
@@ -257,14 +388,12 @@ function M.capture(cb)
           for name, value in pairs(after) do
             local lower = name:lower()
 
-            if
-              lower ~= "path"
-              and lower ~= "prompt"
-              and not name:find("^__")
-              and not neovim_own(name)
-              and seen[lower] ~= value
-            then
-              vars[name] = value
+            if allowed_var(name) and seen[lower] ~= value then
+              local clean = sanitize_var_value(name, value)
+
+              if clean then
+                vars[name] = clean
+              end
             end
           end
 
@@ -277,7 +406,7 @@ function M.capture(cb)
           for name, value in pairs(after) do
             if name:lower() == "path" then
               for dir in vim.gsplit(value, ";", { plain = true, trimempty = true }) do
-                if not have[key(dir)] then
+                if is_local_drive_path(dir) and not have[key(dir)] then
                   have[key(dir)] = true
                   path[#path + 1] = dir
                 end

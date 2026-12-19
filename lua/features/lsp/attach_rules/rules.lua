@@ -7,7 +7,7 @@ local ACTIONS = { disable = true, diagnostics_off = true }
 local config = {
   marker_names = { ".nvim-lsp-filter.json" },
   markers_enabled = false,
-  default_servers = { "clangd" },
+  default_servers = { "clangd", "clangd_asm" },
   default_action = "disable",
   data_file = nil,
 }

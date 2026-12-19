@@ -56,11 +56,20 @@ local function line_of(tag, lines)
   end
 end
 
--- A tags file can name anything: a device or a pipe would never end being read, so only a regular file is, and not
--- one of procfs' (size 0; /proc/self/pagemap reads on until memory runs out) or larger than any source.
+-- A tags file can name anything: a device, a pipe or a Windows UNC share (which sends SMB auth) is never opened,
+-- nor a procfs file (size 0; /proc/self/pagemap reads until memory runs out) or a file larger than any source.
 local MAX_BYTES = 16 * 1024 * 1024
+local WIN = vim.fn.has("win32") == 1
+
+local function is_unc(path)
+  return WIN and type(path) == "string" and path:match("^[/\\][/\\]") ~= nil
+end
 
 local function file_lines(cache, path)
+  if is_unc(path) then
+    return {}
+  end
+
   if not cache[path] then
     local stat = vim.uv.fs_stat(path)
     local ok, lines = false, nil
@@ -108,22 +117,42 @@ function M.search(_, pattern, ctx, done)
 
   local cache, entries = {}, {}
   local cwd = vim.fn.getcwd()
+  local tag_files = vim.api.nvim_buf_call(ctx.buf, vim.fn.tagfiles)
+  local tags_dir = tag_files[1] and vim.fs.dirname(vim.fn.fnamemodify(tag_files[1], ":p")) or nil
 
   for i = 1, math.min(#tags, search_job.MAX_RESULTS) do
     local tag = tags[i]
-    local path = vim.fn.isabsolutepath(tag.filename) == 1 and tag.filename or vim.fs.joinpath(cwd, tag.filename)
+    local raw = tag.filename
 
-    path = vim.fs.normalize(vim.fn.fnamemodify(path, ":p"), { expand_env = false })
+    if type(raw) == "string" and raw ~= "" and not is_unc(raw) then
+      local path
 
-    local lines = file_lines(cache, path)
-    local lnum = line_of(tag, lines)
-    local text = lnum and lines[lnum] or tostring(tag.cmd)
+      if vim.fn.isabsolutepath(raw) == 1 then
+        path = raw
+      else
+        local under_tags = tags_dir and vim.fs.joinpath(tags_dir, raw) or nil
 
-    entries[#entries + 1] = {
-      filename = path,
-      lnum = lnum or 1,
-      text = ("<<%s>> %s"):format(tag.name, vim.trim(text)),
-    }
+        if under_tags and not is_unc(under_tags) and vim.uv.fs_stat(under_tags) then
+          path = under_tags
+        else
+          path = vim.fs.joinpath(cwd, raw)
+        end
+      end
+
+      path = vim.fs.normalize(vim.fn.fnamemodify(path, ":p"), { expand_env = false })
+
+      if not is_unc(path) then
+        local lines = file_lines(cache, path)
+        local lnum = line_of(tag, lines)
+        local text = lnum and lines[lnum] or tostring(tag.cmd)
+
+        entries[#entries + 1] = {
+          filename = path,
+          lnum = lnum or 1,
+          text = ("<<%s>> %s"):format(tag.name, vim.trim(text)),
+        }
+      end
+    end
   end
 
   if #tags > search_job.MAX_RESULTS then

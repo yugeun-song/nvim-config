@@ -237,20 +237,25 @@ function M.adapter(spec)
 
     local retries = spec.retries or 40
 
-    -- A session that never connects (the program failed, or listens elsewhere) leaves no server behind.
-    vim.defer_fn(function()
-      if servers[port] == server and not claimed[port] then
-        stop(port)
-      end
-    end, retries * RETRY_MS + 5000)
+    local function arm_watchdog()
+      -- A session that never connects (the program failed, or listens elsewhere) leaves no server behind.
+      vim.defer_fn(function()
+        if servers[port] == server and not claimed[port] then
+          stop(port)
+        end
+      end, retries * RETRY_MS + 5000)
+    end
 
     local adapter = { type = "server", host = "127.0.0.1", port = port, options = { max_retries = retries } }
 
     if not LINUX then
+      arm_watchdog()
+
       return callback(adapter)
     end
 
     when_listening(spec, port, server, retries * RETRY_MS, function()
+      arm_watchdog()
       callback(adapter)
     end)
   end

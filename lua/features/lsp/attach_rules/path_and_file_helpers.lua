@@ -16,12 +16,16 @@ function M.normalize(path)
 
   path = (path:gsub("\\", "/"))
   local ok, res = pcall(vim.fs.normalize, path, { expand_env = true })
+  local norm = ok and type(res) == "string" and res ~= "" and res or path
+  local real = uv.fs_realpath(norm)
 
-  if ok and type(res) == "string" and res ~= "" then
-    return res
+  if real and real ~= "" then
+    local rok, rnorm = pcall(vim.fs.normalize, (real:gsub("\\", "/")), { expand_env = false })
+
+    return rok and type(rnorm) == "string" and rnorm ~= "" and rnorm or real
   end
 
-  return path
+  return norm
 end
 
 local function fold(s)
@@ -30,6 +34,13 @@ local function fold(s)
   end
 
   return s
+end
+
+function M.same_path(a, b)
+  local na = M.normalize(a)
+  local nb = M.normalize(b)
+
+  return na ~= nil and nb ~= nil and fold(na) == fold(nb)
 end
 
 function M.has_segment(path, name)

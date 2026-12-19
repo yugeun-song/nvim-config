@@ -11,22 +11,64 @@ local M = {}
 
 local installed = false
 
--- What opening runs, besides PATHEXT's: shortcuts and what they point to, screen savers, installers, HTML
--- applications, Control Panel items, registry files, Java archives, ClickOnce.
+-- What opening runs, besides PATHEXT's: shortcuts, installers, scripts, disk images, macro/project containers,
+-- shell descriptors, HTML applications, Control Panel items, registry files, Java archives and ClickOnce.
 local RUNS = {
-  ".lnk",
-  ".url",
-  ".scr",
-  ".msi",
-  ".msp",
-  ".hta",
-  ".cpl",
-  ".reg",
-  ".pif",
-  ".jar",
-  ".application",
   ".appref-ms",
+  ".application",
+  ".appx",
+  ".appxbundle",
+  ".bat",
+  ".chm",
+  ".cmd",
+  ".com",
+  ".cpl",
+  ".diagcab",
+  ".docm",
+  ".exe",
+  ".hta",
+  ".img",
+  ".inf",
+  ".iso",
+  ".jar",
+  ".jnlp",
+  ".js",
+  ".jse",
+  ".library-ms",
+  ".lnk",
+  ".msc",
+  ".msi",
+  ".msix",
+  ".msixbundle",
+  ".msp",
+  ".msu",
+  ".pif",
+  ".pptm",
+  ".ps1",
+  ".ps1xml",
+  ".py",
+  ".pyw",
+  ".reg",
+  ".scf",
+  ".scr",
+  ".sct",
+  ".search-ms",
+  ".searchconnector-ms",
   ".settingcontent-ms",
+  ".sh",
+  ".sln",
+  ".url",
+  ".vbe",
+  ".vbs",
+  ".vcxproj",
+  ".vhd",
+  ".vhdx",
+  ".website",
+  ".ws",
+  ".wsc",
+  ".wsf",
+  ".wsh",
+  ".xlsm",
 }
 
 local function runs_when_opened(path)
@@ -86,10 +128,18 @@ local function resolve(target)
     return nil, ("vim.ui.open: %s: only http, https and mailto links are opened"):format(target)
   end
 
+  if file:match("^[/\\][/\\]") then
+    return nil, ("vim.ui.open: %s is a network or device path; it is not opened"):format(file)
+  end
+
   local real = vim.uv.fs_realpath(file)
 
   if not real then
     return nil, ("vim.ui.open: %s is not there; it is not opened"):format(file)
+  end
+
+  if not real:match("^%a:[/\\]") or real:find(":", 3, true) then
+    return nil, ("vim.ui.open: %s resolves outside a local drive; it is not opened"):format(file)
   end
 
   if runs_when_opened(real) then
@@ -99,10 +149,20 @@ local function resolve(target)
   return real
 end
 
+local function system_powershell()
+  local root = vim.env.SystemRoot
+
+  if type(root) == "string" and root:match("^%a:[/\\]") and not root:find(":", 3, true) then
+    return vim.fs.joinpath(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+  end
+
+  return "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+end
+
 -- The command and options vim.system() gets for a target, without starting it.
 function M.command(target)
   return {
-    "powershell.exe",
+    system_powershell(),
     "-NoProfile",
     "-NonInteractive",
     "-Command",
@@ -161,8 +221,8 @@ function M.install()
       return open(path, opt)
     end
 
-    -- As Neovim does (a drive path is left as it is), but a $NAME in a name stays.
-    if not path:match("%w+:") then
+    -- As Neovim does (a drive path or URL scheme is left as it is), but a $NAME in a name stays.
+    if not path:match("^%a[%w+.-]*:") then
       path = vim.fs.normalize(path, { expand_env = false })
     end
 

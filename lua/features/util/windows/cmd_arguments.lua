@@ -5,8 +5,8 @@
 -- a file, and Neovim says why once per tool and file.
 local M = {}
 
--- What cmd.exe acts on: & and | split, % expands, ^ escapes, < > redirect, " toggles quoting.
-local UNSAFE = '[&|%%^<>"]'
+-- What cmd.exe acts on: & and | split, % and ! expand, ^ escapes, < > redirect, " toggles quoting, CR/LF end commands.
+local UNSAFE = '[&|%%^<>!\r\n"]'
 
 local told = {}
 
@@ -44,8 +44,8 @@ end
 
 local lint_guarded = false
 
--- nvim-lint's try_lint(), which starts every linter of the current buffer through cmd.exe here, whoever calls it:
--- nothing for a file whose path cmd.exe would read. Installed once; anything else passes through unchanged.
+-- nvim-lint starts every linter as `cmd.exe /C <linter> ...` on Windows. Guard both try_lint() and lint() so
+-- unsafe buffer names, working directories (for unnamed buffers) and evaluated arguments are never passed to cmd.exe.
 function M.guard_lint()
   local ok, lint = pcall(require, "lint")
 
@@ -58,8 +58,9 @@ function M.guard_lint()
   local try_lint = lint.try_lint
 
   ---@diagnostic disable-next-line: duplicate-set-field
-  lint.try_lint = function(...)
+  lint.try_lint = function(names, opts, ...)
     local path = vim.api.nvim_buf_get_name(0)
+    local cwd = (type(opts) == "table" and opts.cwd) or vim.fn.getcwd()
 
     if M.unsafe(path) then
       M.refuse("nvim-lint", path)
@@ -67,7 +68,56 @@ function M.guard_lint()
       return
     end
 
-    return try_lint(...)
+    if path == "" and M.unsafe(cwd) then
+      M.refuse("nvim-lint", cwd)
+
+      return
+    end
+
+    if type(opts) == "table" and M.unsafe(opts.cwd) then
+      M.refuse("nvim-lint", opts.cwd)
+
+      return
+    end
+
+    return try_lint(names, opts, ...)
+  end
+
+  if type(lint.lint) == "function" then
+    local run_lint = lint.lint
+
+    ---@diagnostic disable-next-line: duplicate-set-field
+    lint.lint = function(linter, opts)
+      local name = (type(linter) == "table" and linter.name) or "nvim-lint"
+      local path = vim.api.nvim_buf_get_name(0)
+      local cwd = (type(opts) == "table" and opts.cwd) or vim.fn.getcwd()
+
+      if M.unsafe(path) then
+        M.refuse(name, path)
+
+        return { cancel = function() end }
+      end
+
+      if M.unsafe(cwd) then
+        M.refuse(name, cwd)
+
+        return { cancel = function() end }
+      end
+
+      if type(linter) == "table" and type(linter.args) == "table" then
+        for _, raw in ipairs(linter.args) do
+          local value = type(raw) == "function" and raw() or raw
+
+          if type(value) == "string" and M.unsafe(value) then
+            M.refuse(name, value)
+
+            return { cancel = function() end }
+          end
+        end
+      end
+
+      return run_lint(linter, opts)
+    end
   end
 end
 
@@ -94,7 +144,7 @@ function M.guard_formatters(formatters_by_ft, formatters)
     done[name] = true
 
     local command = override.command or (builtin and builtin.command)
-    local prepend = override.prepend_args
+    local prepend = override.prepend_args ~= nil and override.prepend_args or (builtin and builtin.prepend_args)
 
     if command == nil then
       return
@@ -136,18 +186,22 @@ function M.guard_formatters(formatters_by_ft, formatters)
     }
 
     formatters[name] = function(bufnr)
-      if M.unsafe(vim.api.nvim_buf_get_name(bufnr)) then
+      local bufname = vim.api.nvim_buf_get_name(bufnr)
+      local target = bufname ~= "" and bufname or vim.fn.getcwd()
+
+      if M.unsafe(target) then
         local config = builtin and require("conform.util").merge_formatter_configs(builtin, override) or override
 
         -- A formatter with a command: guard() leaves the others alone.
         ---@cast config conform.JobFormatterConfig
+        local ctx = require("conform.runner").build_context(bufnr, config)
         local cmd = config.command
 
         if type(cmd) == "function" then
-          cmd = cmd(config, require("conform.runner").build_context(bufnr, config))
+          cmd = cmd(config, ctx)
         end
 
-        if M.through_cmd(cmd) then
+        if M.through_cmd(cmd) and (M.unsafe(bufname) or M.unsafe(ctx.filename) or M.unsafe(ctx.dirname)) then
           return handed_back
         end
       end

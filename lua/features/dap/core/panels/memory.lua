@@ -1100,10 +1100,17 @@ function M.open(arg)
 
   panel.show(buf, 18, "Memory")
   if arg and arg ~= "" then
-    -- A file needs a path form (./main, ~/x, %); a bare `main` is the symbol.
-    local path_like = arg:find("[/\\]") or arg:match("^[%%#<~]")
-    -- What was typed, expanded as the command line does (%, #, ~); the result is not expanded again.
-    local path = path_like and vim.fn.expand(arg) or ""
+    -- A file needs a path form (./main, ~/x, %, #); a bare `main` is the symbol. Avoid vim.fn.expand(), which runs
+    -- backticks on Linux and macOS.
+    local path = ""
+
+    if arg == "%" then
+      path = vim.api.nvim_buf_get_name(0)
+    elseif arg == "#" then
+      path = vim.fn.bufname("#")
+    elseif arg:find("[/\\]") or arg:sub(1, 1) == "~" then
+      path = vim.fs.normalize(arg, { expand_env = false })
+    end
 
     if path ~= "" and vim.uv.fs_stat(path) then
       M.show_file(path, 0)

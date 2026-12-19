@@ -134,7 +134,7 @@ local function path_owner_ok(path)
   local st = uv.fs_stat(path)
 
   if not st then
-    return true
+    return false
   end
 
   return st.uid == uv.getuid()

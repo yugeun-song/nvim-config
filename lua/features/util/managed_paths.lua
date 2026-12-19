@@ -19,6 +19,7 @@ local KNOWN = {
   ["mason-registry-update"] = "Mason's registry check",
   site = "tree-sitter parsers and queries",
   luac = "compiled Lua modules (vim.loader)",
+  logs = "logs (Neovim 0.13+)",
   shada = "history, marks, registers, jumps (ShaDa)",
   sessions = "sessions (persistence.nvim)",
   swap = "swap files",
@@ -234,8 +235,9 @@ local function environment_items()
       { group = "PATH and environment", label = label, path = norm(dir), action = "info", note = note }
   end
 
+  local storage = require("features.util.storage")
   local mason_bin = vim.fs.joinpath(vim.fn.stdpath("data"), "mason", "bin")
-  local shims = require("features.util.storage").path("data", "registered_program_shims")
+  local shims = vim.fs.joinpath(storage.location("data"), "registered_program_shims")
 
   if on_path[key(mason_bin)] or exists(mason_bin) then
     info("Mason", mason_bin, "first on PATH, inside Neovim only")
@@ -252,7 +254,7 @@ local function environment_items()
     if rec and rec.vars then
       info(
         "MSVC",
-        require("features.util.storage").path("state", "msvc_developer_environment.json"),
+        vim.fs.joinpath(storage.location("state"), "msvc_developer_environment.json"),
         ("%d variables and %d PATH directories, set inside Neovim only (%s)"):format(
           vim.tbl_count(rec.vars),
           #(rec.path or {}),
@@ -288,17 +290,26 @@ function M.items()
     },
   }
 
-  -- data, state, log and cache; on Windows the first three are one directory, on Linux state and log are.
-  local by_path = {}
+  -- data, state, log and cache; on Windows the first three share one tree (Neovim 0.13+ puts log in state/logs),
+  -- on Linux state and log do.
+  local std_items = {}
 
   for _, kind in ipairs({ "data", "state", "log", "cache" }) do
     local path = norm(vim.fn.stdpath(kind))
-    local seen = by_path[key(path)]
+    local enclosing
 
-    if seen then
-      seen.label = seen.label .. ", " .. kind
+    for _, existing in ipairs(std_items) do
+      if within(path, existing.path) then
+        enclosing = existing
+
+        break
+      end
+    end
+
+    if enclosing then
+      enclosing.label = enclosing.label .. ", " .. kind
     else
-      by_path[key(path)] = {
+      local entry = {
         group = "Neovim",
         label = kind,
         path = path,
@@ -307,7 +318,8 @@ function M.items()
         children = true,
       }
 
-      items[#items + 1] = by_path[key(path)]
+      std_items[#std_items + 1] = entry
+      items[#items + 1] = entry
     end
   end
 
@@ -384,7 +396,12 @@ function safe(item)
       return false, "lies inside the configuration"
     end
 
-    return vim.startswith(base, app), "not named after " .. app
+    local named_ok = base == app
+      or base == app .. "-data"
+      or vim.startswith(base, app .. ".reset-")
+      or vim.startswith(base, app .. "-data.reset-")
+
+    return named_ok, "not named after " .. app
   elseif item.kind == "neovide" then
     return base == "neovide-settings.json", "not Neovide's settings file"
   elseif item.kind == "project" then

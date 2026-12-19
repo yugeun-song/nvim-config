@@ -61,7 +61,16 @@ local function follow(cmd, depth)
   -- Mason's ends with "%dp0%\..\packages\<name>\node_modules\.bin\<program>.cmd" %*.
   local target = line:match([["%%dp0%%\([^"]+%.[cC][mM][dD])" %%%*%s*$]])
 
-  return target and depth == 0 and M.resolve(vim.fs.joinpath(dir, target), depth + 1) or nil
+  if target and depth == 0 then
+    local next_cmd = vim.fs.joinpath(dir, target)
+    local packages_dir = vim.fs.joinpath(vim.fs.dirname(dir), "packages")
+
+    if inside(next_cmd, packages_dir) then
+      return M.resolve(next_cmd, depth + 1)
+    end
+  end
+
+  return nil
 end
 
 -- node and the script an npm .cmd runs, through Mason's .cmd in front of it; nil for anything else. Kept per file until

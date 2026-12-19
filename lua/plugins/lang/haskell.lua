@@ -6,6 +6,7 @@ return {
   },
   {
     "mrcjkb/haskell-tools.nvim",
+    dependencies = { "neovim/nvim-lspconfig" },
     version = "^11",
     ft = { "haskell", "lhaskell", "cabal", "cabalproject" },
     -- haskell-tools is set up through vim.g; loading it is when its programs have to be found.

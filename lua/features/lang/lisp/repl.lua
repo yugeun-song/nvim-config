@@ -7,6 +7,12 @@ local function quote(s)
   return (s:gsub('[\\"]', "\\%0"))
 end
 
+local function safe_path(path)
+  assert(type(path) == "string" and not path:find("%c"), "REPL path holds a control character")
+
+  return quote(path)
+end
+
 -- A Ruby string literal in single quotes, where only \\ and \' are escapes: in double quotes, #{...}, #@var and #$var
 -- in a file's name would run as Ruby.
 local function ruby_string(s)
@@ -60,7 +66,7 @@ local profiles = {
       return cmd
     end,
     eval = function(path, label)
-      return ('(nvim-repl:ev "%s") ; %s\n'):format(quote(path), label)
+      return ('(nvim-repl:ev "%s") ; %s\n'):format(safe_path(path), (label:gsub("%c", " ")))
     end,
   },
   racket = {
@@ -75,10 +81,10 @@ local profiles = {
       return { "racket", "-e", racket_init:format(quote(vim.fs.dirname(vim.fs.normalize(vim.fn.tempname())))), "-i" }
     end,
     eval = function(path)
-      return (',ld "%s"\n'):format(quote(path))
+      return (',ld "%s"\n'):format(safe_path(path))
     end,
     run = function(file)
-      return (',enter (file "%s")\n'):format(quote(file))
+      return (',enter (file "%s")\n'):format(safe_path(file))
     end,
   },
   ruby = {

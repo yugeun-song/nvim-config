@@ -416,9 +416,9 @@ function M.setup(opts)
   vim.api.nvim_create_autocmd("BufWritePost", {
     group = state.group,
     callback = function(args)
-      local name = util.normalize(vim.api.nvim_buf_get_name(args.buf))
+      local name = vim.api.nvim_buf_get_name(args.buf)
 
-      if name and state.registry and name == util.normalize(state.registry) then
+      if state.registry and util.same_path(name, state.registry) then
         M.reload()
       end
     end,
@@ -432,6 +432,8 @@ function M.setup(opts)
     end,
     desc = "Attach rules: forget what a wiped buffer had turned off",
   })
+
+  reapply_open_buffers()
 end
 
 return M

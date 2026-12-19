@@ -425,9 +425,7 @@ local function render_per_key()
 
     local b = state.per_bufs[j]
 
-    if b and vim.api.nvim_buf_is_valid(b) then
-      pcall(vim.api.nvim_buf_delete, b, { force = true })
-    end
+    clear_and_delete(b)
 
     state.per_wins[j] = nil
     state.per_bufs[j] = nil
@@ -580,6 +578,10 @@ local function on_key(_, typed)
   end
 
   if mode_excluded() or vim.list_contains(config.hide_cmdtypes, vim.fn.getcmdtype()) then
+    return
+  end
+
+  if vim.bo.buftype == "prompt" or vim.bo.filetype == "snacks_input" then
     return
   end
 

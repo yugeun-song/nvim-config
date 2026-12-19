@@ -1,7 +1,7 @@
--- Language servers that send data off the machine by default, told not to. docker-language-server sends telemetry (the
--- client's name, crash traces, hashes of the git remote and of the paths of edited files) to Docker and BugSnag, and
--- looks up every FROM image, a private registry's name included, at Docker Scout. Through vim.lsp.config, so which
--- servers start stays LazyVim's and mason-lspconfig's to decide.
+-- Language servers that send data off the machine or download external packages by default, told not to.
+-- docker-language-server sends telemetry and looks up FROM images at Docker Scout; vtsls runs npm in the background
+-- for Automatic Type Acquisition; julials defaults SYMBOL_CACHE_DOWNLOAD=1 (also guarded in fixed_commands.lua).
+-- Through vim.lsp.config, so which servers start stays LazyVim's and mason-lspconfig's to decide.
 return {
   "neovim/nvim-lspconfig",
   opts = function()
@@ -9,6 +9,12 @@ return {
       init_options = { telemetry = "off" },
       settings = {
         docker = { lsp = { telemetry = "off", experimental = { vulnerabilityScanning = false } } },
+      },
+    })
+
+    vim.lsp.config("vtsls", {
+      settings = {
+        typescript = { disableAutomaticTypeAcquisition = true },
       },
     })
   end,

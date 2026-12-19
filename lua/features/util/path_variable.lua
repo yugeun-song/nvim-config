@@ -95,12 +95,16 @@ function M.directories(path)
   return dirs
 end
 
--- path with dir after it, never leaving an empty entry; a dir that is not absolute, or holds the separator (which would
--- split it into entries, relative ones among them), is left out.
+-- path with dir after it, never leaving an empty entry; a dir that is not absolute, holds the separator (which would
+-- split it into entries, relative ones among them), or is a Windows UNC share, is left out.
 function M.append(path, dir)
   path = path or ""
 
   if type(dir) ~= "string" or dir:find(M.SEP, 1, true) or not absolute(dir) then
+    return path
+  end
+
+  if WIN and not vim.trim(dir):match('^"?%a:[/\\]') then
     return path
   end
 

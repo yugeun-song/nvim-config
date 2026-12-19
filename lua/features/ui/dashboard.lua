@@ -418,7 +418,7 @@ local function ask_terminal()
     callback = function(ev)
       local r, g, b = ev.data.sequence:match("^\027%]11;rgba?:(%x+)/(%x+)/(%x+)")
 
-      if not r then
+      if not r or #r > 4 or #g > 4 or #b > 4 then
         return
       end
 

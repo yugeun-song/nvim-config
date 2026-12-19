@@ -60,7 +60,7 @@ local function refresh(root)
   entry.running = true
 
   local lines = {}
-  local job = vim.fn.jobstart({ "git", "-C", root, "describe", "--tags", "--long" }, {
+  local job = vim.fn.jobstart({ "git", "-c", "core.fsmonitor=false", "-C", root, "describe", "--tags", "--long" }, {
     stdout_buffered = true,
     on_stdout = function(_, data)
       if data then
@@ -129,7 +129,7 @@ local function git_tag()
       refresh(root)
     end
 
-    return entry.label and (ICON .. " " .. entry.label) or ""
+    return entry.label and (ICON .. " " .. M.escape(entry.label)) or ""
   end)
 
   if not ok or type(result) ~= "string" then
@@ -182,7 +182,6 @@ end
 -- Statusline code: %{expr}, %-N{expr} and %{%expr%} run Vimscript (system() included), %!expr does at the start of an
 -- option, and %@Func@ calls Func on a click. The other items only format: an escaped % (%%), highlights (%#Group#,
 -- %*, %N*), alignment (%=, %<), item groups (%(, %)) and tab page labels (%T, %X).
-local FORMATS = { ["%"] = true, ["*"] = true, ["="] = true, ["<"] = true, T = true, X = true }
 local RUNS = { ["{"] = true, ["!"] = true, ["@"] = true, [""] = true }
 
 -- Components, plugin modules and functions already guarded here.
@@ -240,6 +239,10 @@ local function is_code(text)
 
     i = at + 2 + #flags
     if item == "#" then
+      if #flags > 0 then
+        return false
+      end
+
       local close = text:find("#", i, true)
 
       if not close then
@@ -247,12 +250,26 @@ local function is_code(text)
       end
 
       i = close + 1
-    elseif item == "(" or item == ")" then
-      depth = depth + (item == "(" and 1 or -1)
+    elseif item == "(" then
+      depth = depth + 1
+    elseif item == ")" then
+      if #flags > 0 then
+        return false
+      end
+
+      depth = depth - 1
       if depth < 0 then
         return false
       end
-    elseif not (FORMATS[item] or RUNS[item]) then
+    elseif item == "%" or item == "=" or item == "<" or item == "X" then
+      if #flags > 0 then
+        return false
+      end
+    elseif item == "*" or item == "T" then
+      if #flags > 0 and not flags:match("^%d+$") then
+        return false
+      end
+    elseif not RUNS[item] then
       return false
     end
   end
@@ -396,7 +413,51 @@ function M.guard_bufferline()
 end
 
 -- snacks' picker input shows the search in its statuscolumn, and its escape (gsub("%%", "%%")) leaves every % as it
--- is; the items that run something become text.
+-- is: escape every % inside the highlighted prompt and search text, leaving only the wrapper's own %#Group# and %*.
+local function sanitize_snacks_statuscolumn(code)
+  local search, prompt = code:match("^%%#SnacksPickerInputSearch#(.-)%%* %%#SnacksPickerPrompt#(.-)%%*$")
+
+  if search and prompt then
+    return ("%%#SnacksPickerInputSearch#%s%%* %%#SnacksPickerPrompt#%s%%*"):format(M.escape(search), M.escape(prompt))
+  end
+
+  local only_prompt = code:match("^%%#SnacksPickerPrompt#(.-)%%*$")
+
+  if only_prompt then
+    return ("%%#SnacksPickerPrompt#%s%%*"):format(M.escape(only_prompt))
+  end
+
+  -- Fallback if upstream adds another highlight group: keep only plain %#Group# and %* tokens, escape all other %.
+  local out, i = {}, 1
+
+  while true do
+    local at = code:find("%", i, true)
+
+    if not at then
+      out[#out + 1] = code:sub(i)
+
+      break
+    end
+
+    out[#out + 1] = code:sub(i, at - 1)
+
+    local hl = code:match("^%%#[%w_]+#", at)
+
+    if hl then
+      out[#out + 1] = hl
+      i = at + #hl
+    elseif code:sub(at + 1, at + 1) == "*" then
+      out[#out + 1] = "%*"
+      i = at + 2
+    else
+      out[#out + 1] = "%%"
+      i = at + 1
+    end
+  end
+
+  return table.concat(out)
+end
+
 function M.guard_snacks_input()
   local ok, input = pcall(require, "snacks.picker.core.input")
 
@@ -411,7 +472,7 @@ function M.guard_snacks_input()
   input.statuscolumn = function(self)
     local code = statuscolumn(self)
 
-    return type(code) == "string" and defuse(code) or code
+    return type(code) == "string" and sanitize_snacks_statuscolumn(code) or code
   end
 end
 

@@ -99,15 +99,69 @@ local specs = {
     -- Its commands and keys load it, and so does gd in assembler asking for cscope's answers (require loads it).
     cmd = { "Cs", "Cscope", "Cstag" },
     keys = {
-      { "<leader>is", [[<cmd>exe "Cscope find s " . expand("<cword>")<cr>]], desc = "Cscope: Find Symbol" },
-      { "<leader>ig", [[<cmd>exe "Cscope find g " . expand("<cword>")<cr>]], desc = "Cscope: Find Global Def" },
-      { "<leader>ic", [[<cmd>exe "Cscope find c " . expand("<cword>")<cr>]], desc = "Cscope: Find Callers" },
-      { "<leader>id", [[<cmd>exe "Cscope find d " . expand("<cword>")<cr>]], desc = "Cscope: Find Callees" },
-      { "<leader>it", [[<cmd>exe "Cscope find t " . expand("<cword>")<cr>]], desc = "Cscope: Find Text" },
-      { "<leader>ie", [[<cmd>exe "Cscope find e " . expand("<cword>")<cr>]], desc = "Cscope: Find Egrep" },
-      { "<leader>if", [[<cmd>exe "Cscope find f " . expand("<cfile>")<cr>]], desc = "Cscope: Find File" },
-      { "<leader>ii", [[<cmd>exe "Cscope find i " . expand("<cfile>")<cr>]], desc = "Cscope: Find Includes" },
-      { "<leader>ia", [[<cmd>exe "Cscope find a " . expand("<cword>")<cr>]], desc = "Cscope: Find Assignments" },
+      {
+        "<leader>is",
+        function()
+          require("cscope").find("s", vim.fn.expand("<cword>"))
+        end,
+        desc = "Cscope: Find Symbol",
+      },
+      {
+        "<leader>ig",
+        function()
+          require("cscope").find("g", vim.fn.expand("<cword>"))
+        end,
+        desc = "Cscope: Find Global Def",
+      },
+      {
+        "<leader>ic",
+        function()
+          require("cscope").find("c", vim.fn.expand("<cword>"))
+        end,
+        desc = "Cscope: Find Callers",
+      },
+      {
+        "<leader>id",
+        function()
+          require("cscope").find("d", vim.fn.expand("<cword>"))
+        end,
+        desc = "Cscope: Find Callees",
+      },
+      {
+        "<leader>it",
+        function()
+          require("cscope").find("t", vim.fn.expand("<cword>"))
+        end,
+        desc = "Cscope: Find Text",
+      },
+      {
+        "<leader>ie",
+        function()
+          require("cscope").find("e", vim.fn.expand("<cword>"))
+        end,
+        desc = "Cscope: Find Egrep",
+      },
+      {
+        "<leader>if",
+        function()
+          require("cscope").find("f", vim.fn.expand("<cfile>"))
+        end,
+        desc = "Cscope: Find File",
+      },
+      {
+        "<leader>ii",
+        function()
+          require("cscope").find("i", vim.fn.expand("<cfile>"))
+        end,
+        desc = "Cscope: Find Includes",
+      },
+      {
+        "<leader>ia",
+        function()
+          require("cscope").find("a", vim.fn.expand("<cword>"))
+        end,
+        desc = "Cscope: Find Assignments",
+      },
     },
     opts = {
       disable_maps = true,
@@ -142,6 +196,64 @@ local specs = {
         local kept = navigation.real_definitions(hits, symbol)
 
         return rc, #kept > 0 and kept or hits
+      end
+
+      -- Upstream cscope.tag_get_info() passes tag.cmd and tag.filename directly to `rg -n <filter> <file>` without
+      -- `--`, so a hostile tags file can inject rg options such as `--pre=<cmd>` or trigger SMB access via UNC paths.
+      ---@diagnostic disable-next-line: duplicate-set-field
+      cscope.tag_get_info = function(tag)
+        if type(tag) ~= "table" or type(tag.filename) ~= "string" or type(tag.cmd) ~= "string" then
+          return {}
+        end
+
+        local filename = tag.filename
+
+        if filename == "" or filename:sub(1, 1) == "-" then
+          return {}
+        end
+
+        if vim.fn.has("win32") == 1 and filename:match("^[/\\][/\\]") then
+          return {}
+        end
+
+        local bin = ""
+
+        if vim.fn.executable("rg") == 1 then
+          bin = "rg"
+        elseif vim.fn.executable("grep") == 1 then
+          bin = "grep"
+        end
+
+        if bin == "" then
+          return {}
+        end
+
+        local filter = tag.cmd:gsub("^/", ""):gsub("/$", ""):gsub("[\\~?*|{\\[()%-%.%+]", function(x)
+          return "\\" .. x
+        end)
+
+        local proc = vim
+          .system({ bin, "-n", "--", filter, filename }, {
+            text = true,
+            env = bin == "rg" and { RIPGREP_CONFIG_PATH = "" } or nil,
+          })
+          :wait()
+
+        if proc.code ~= 0 or type(proc.stdout) ~= "string" then
+          return {}
+        end
+
+        local res = {}
+
+        for _, line in ipairs(vim.split(proc.stdout, "\n", { plain = true })) do
+          local lnum, text = line:match("^(%d+):(.*)$")
+
+          if lnum then
+            res[#res + 1] = { lnum = lnum, text = text }
+          end
+        end
+
+        return res
       end
     end,
   },

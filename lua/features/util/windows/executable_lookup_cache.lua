@@ -68,15 +68,19 @@ local function listing(dir)
   end
 end
 
-local pathext, is_pathext
+local pathext_raw, pathext, is_pathext
 
 local function load_pathext()
-  if not pathext then
-    pathext, is_pathext = {}, {}
-    for ext in vim.gsplit((uv.os_getenv("PATHEXT") or ".COM;.EXE;.BAT;.CMD"):lower(), ";", { trimempty = true }) do
-      pathext[#pathext + 1] = ext
-      is_pathext[ext] = true
-    end
+  local raw = uv.os_getenv("PATHEXT") or ".COM;.EXE;.BAT;.CMD"
+
+  if pathext and raw == pathext_raw then
+    return
+  end
+
+  pathext_raw, pathext, is_pathext = raw, {}, {}
+  for ext in vim.gsplit(raw:lower(), ";", { trimempty = true }) do
+    pathext[#pathext + 1] = ext
+    is_pathext[ext] = true
   end
 end
 
@@ -165,7 +169,9 @@ local function read_disk()
 end
 
 local function entry_for(path)
-  local entry = live[path]
+  local pe = uv.os_getenv("PATHEXT") or ".COM;.EXE;.BAT;.CMD"
+  local cache_key = path .. "\0" .. pe
+  local entry = live[cache_key]
 
   if entry then
     if uv.now() - entry.checked > RECHECK_MS then
@@ -185,7 +191,7 @@ local function entry_for(path)
     index[key(dir)] = index[key(dir)] or #dirs
   end
 
-  local saved = disk[path]
+  local saved = disk[cache_key]
   local reuse = type(saved) == "table"
     and type(saved.names) == "table"
     and type(saved.mtimes) == "table"
@@ -208,7 +214,7 @@ local function entry_for(path)
     end
   end
 
-  live[path] = entry
+  live[cache_key] = entry
   revalidate(entry)
 
   return entry
@@ -231,8 +237,14 @@ local function save()
     disk[paths[i]] = nil
   end
 
+  local tmp = ("%s.%d.tmp"):format(FILE, vim.fn.getpid())
+
   vim.fn.mkdir(vim.fs.dirname(FILE), "p")
-  pcall(vim.fn.writefile, { vim.json.encode(disk) }, FILE)
+  if pcall(vim.fn.writefile, { vim.json.encode(disk) }, tmp) then
+    if not uv.fs_rename(tmp, FILE) then
+      os.remove(tmp)
+    end
+  end
 end
 
 local function is_runnable(path)
@@ -316,8 +328,18 @@ end
 local function runnable_on_path(name, found)
   local cwd = uv.cwd()
 
-  if found == "" or (is_runnable(found) and not (cwd and key(vim.fs.dirname(found)) == key(cwd))) then
+  if found == "" then
     return found
+  end
+
+  if is_runnable(found) then
+    local found_dir = vim.fs.dirname(found)
+    local real_found = uv.fs_realpath(found_dir) or found_dir
+    local real_cwd = cwd and (uv.fs_realpath(cwd) or cwd) or nil
+
+    if not (real_cwd and key(real_found) == key(real_cwd)) then
+      return found
+    end
   end
 
   return search_path(name)
@@ -326,7 +348,7 @@ end
 ---@param name string
 ---@return string
 function M.exepath(name, ...)
-  if type(name) ~= "string" or name == "" or name:find("[/\\]") or select("#", ...) > 0 then
+  if type(name) ~= "string" or name == "" or name:find("[:/\\]") or select("#", ...) > 0 then
     local found = raw_exepath(name, ...)
 
     return type(found) == "string" and unshim(found) or found
@@ -358,11 +380,17 @@ end
 ---@param name string
 ---@return integer
 function M.executable(name, ...)
-  if type(name) ~= "string" or name == "" or name:find("[/\\]") or select("#", ...) > 0 then
+  if type(name) ~= "string" or name == "" or name:find("[:/\\]") or select("#", ...) > 0 then
     return raw_executable(name, ...)
   end
 
   return M.exepath(name) ~= "" and 1 or 0
+end
+
+-- Drops cached answers immediately (for example after :ToolPath registers or removes a shim).
+function M.invalidate()
+  live = {}
+  shims = {}
 end
 
 -- Replaces vim.fn's two for every Lua caller from here on: this config, the plugins and vim.system().

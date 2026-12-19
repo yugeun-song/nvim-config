@@ -15,9 +15,42 @@ local function named_badly()
       return name
     end
   end
+
+  local argv = vim.fn.argv()
+
+  for _, arg in ipairs(type(argv) == "table" and argv or {}) do
+    if type(arg) == "string" and arg:find("%c") then
+      return arg
+    end
+  end
+
+  local cwd = vim.fn.getcwd()
+
+  if cwd:find("%c") then
+    return cwd
+  end
+
+  for _, tab in ipairs(vim.api.nvim_list_tabpages()) do
+    local tabnr = vim.api.nvim_tabpage_get_number(tab)
+    local tcwd = vim.fn.getcwd(-1, tabnr)
+
+    if type(tcwd) == "string" and tcwd:find("%c") then
+      return tcwd
+    end
+
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
+      local winnr = vim.api.nvim_win_get_number(win)
+      local wcwd = vim.fn.getcwd(winnr, tabnr)
+
+      if type(wcwd) == "string" and wcwd:find("%c") then
+        return wcwd
+      end
+    end
+  end
 end
 
--- Whether a session file holds a line ending in an odd number of backslashes.
+-- Whether a session file holds a line ending in an odd number of backslashes or an embedded control character
+-- (including a bare CR).
 function M.broken(path)
   local f = io.open(path, "rb")
 
@@ -26,7 +59,15 @@ function M.broken(path)
   end
 
   for line in f:lines() do
-    local tail = line:gsub("\r$", ""):match("\\+$")
+    local clean = line:gsub("\r$", "")
+
+    if clean:find("[%z\1-\8\11-\31\127]") then
+      f:close()
+
+      return true
+    end
+
+    local tail = clean:match("\\+$")
 
     if tail and #tail % 2 == 1 then
       f:close()
@@ -91,19 +132,21 @@ function M.install()
         vim.log.levels.ERROR
       )
 
-      return
+      return false
     end
 
     if file and M.broken(file) then
       vim.notify(
-        ("%s is not loaded: a line in it ends in a backslash, as a file name with a line break leaves it"):format(file),
+        ("%s is not loaded: a line in it ends in a backslash or holds a control character"):format(file),
         vim.log.levels.ERROR
       )
 
-      return
+      return false
     end
 
-    return load(opts)
+    load(opts)
+
+    return true
   end
 end
 

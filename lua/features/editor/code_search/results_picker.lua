@@ -69,6 +69,12 @@ function M.open(title, items, tagname)
   local config = require("telescope.config")
   local opts = {}
 
+  if vim.fn.has("win32") == 1 then
+    items = vim.tbl_filter(function(item)
+      return type(item) == "table" and type(item.filename) == "string" and not item.filename:match("^[/\\][/\\]")
+    end, items)
+  end
+
   remember_origin(tagname)
   pickers
     .new(opts, {

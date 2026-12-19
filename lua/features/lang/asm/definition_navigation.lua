@@ -820,6 +820,8 @@ function M.hover()
 end
 
 function M.server()
+  local tmp = require("features.lang.c.clangd").private_tmp()
+
   return {
     cmd = {
       "clangd",
@@ -830,6 +832,7 @@ function M.server()
       "--log=error",
       "-j=" .. vim.uv.available_parallelism(),
     },
+    cmd_env = { TMPDIR = tmp, TMP = tmp, TEMP = tmp },
     filetypes = { "asm" },
     root_markers = {
       ".clangd",

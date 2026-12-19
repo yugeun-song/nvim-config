@@ -30,6 +30,10 @@ end
 -- user, before anything is sent: another account can create a gone Neovim's pipe name.
 local function answers(addr, pid)
   if vim.fn.has("win32") == 1 then
+    if not addr:match("^\\[%.%?]\\pipe\\nvim") then
+      return false
+    end
+
     return require("features.util.windows.pipe_peer").served_by_me(addr, pid)
   end
 
@@ -279,11 +283,14 @@ local RAISE = {
         return res.code == 0
       end
 
+      local powershell =
+        vim.fs.joinpath(vim.env.SystemRoot or "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+
       local script = ("$p = %d; for ($i = 0; $i -lt 4 -and $p -gt 1; $i++) { "):format(pid)
         .. "if ((New-Object -ComObject WScript.Shell).AppActivate($p)) { 'True'; break }; "
         .. "$p = (Get-CimInstance Win32_Process -Filter ('ProcessId=' + $p)).ParentProcessId }"
 
-      return vim.fn.system({ "powershell", "-NoProfile", "-Command", script }):find("True") ~= nil
+      return vim.fn.system({ powershell, "-NoProfile", "-Command", script }):find("True") ~= nil
     end,
   },
 }
@@ -360,6 +367,9 @@ function M.open(file, line, col)
 
     require("features.util.edit_file").vsplit(file, { split = "botright" })
   end
+
+  line = math.max(math.floor(tonumber(line) or 1), 1)
+  col = math.max(math.floor(tonumber(col) or 1), 1)
 
   local row = math.min(line, vim.api.nvim_buf_line_count(0))
   local text = vim.api.nvim_buf_get_lines(0, row - 1, row, false)[1] or ""

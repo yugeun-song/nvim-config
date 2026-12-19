@@ -10,8 +10,8 @@
 --
 -- The rule, on Linux and macOS: $XDG_CONFIG_HOME, $XDG_DATA_HOME, $XDG_STATE_HOME, $XDG_CACHE_HOME, else
 -- ~/.config, ~/.local/share, ~/.local/state, ~/.cache, each with NVIM_APPNAME (else nvim) appended; the log in
--- the state directory. On Windows the same variables, else %LOCALAPPDATA% (config, data, state) and %TEMP%
--- (cache), with "-data" after the name for data and state.
+-- the state directory (state/logs since Neovim 0.13). On Windows the same variables, else %LOCALAPPDATA% (config,
+-- data, state) and %TEMP% (cache), with "-data" after the name for data and state.
 local MODE = os.getenv("PATHS_TEST_MODE") or "layout"
 local ROOT = os.getenv("PATHS_TEST_ROOT")
 local VARIANT = os.getenv("PATHS_TEST_VARIANT") or "?"
@@ -98,7 +98,7 @@ else
   }
 end
 
-expected.log = expected.state
+expected.log = vim.fn.has("nvim-0.13") == 1 and join(expected.state, "logs") or expected.state
 
 -- The directories come from XDG_*, LOCALAPPDATA and TEMP too, not only HOME: each must lie in the root before
 -- anything is written (the installed variant tests the real layout, in tests/containers/run.sh's containers only).
