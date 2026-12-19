@@ -8,8 +8,8 @@ M.TEXT_WIDTH = 100
 -- The oldest clang-format that reads every key below.
 M.CLANG_FORMAT_MAJOR = 16
 
--- The style's warnings for a file with no compile command. clangd reads such a .h as Objective-C++, so C99's own
--- constructs are not flagged as extensions there, and -std=c99, an error there and in C++, is left out.
+-- The style's warnings for a file with no compile command. clangd reads such a .h as Objective-C++, so the constructs
+-- of C99 and C11 are not flagged as extensions there, and -std=gnu11, an error there and in C++, is left out.
 -- -pedantic calls clangd's preamble (leading #include lines alone) an empty translation unit if they declare nothing.
 M.CLANGD_FALLBACK_FLAGS = {
   "-Wall",
@@ -21,6 +21,7 @@ M.CLANGD_FALLBACK_FLAGS = {
   "-Wno-unused-parameter",
   "-Wno-language-extension-token",
   "-Wno-c99-extensions",
+  "-Wno-c11-extensions",
   "-Wno-c++20-designator",
   "-Wno-empty-translation-unit",
 }
