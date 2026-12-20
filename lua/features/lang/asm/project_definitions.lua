@@ -158,7 +158,7 @@ end
 function M.judge(at, wanted)
   local word, pattern = vim.pesc(at.word), reader.whole_word(at.word)
   local deadline = vim.uv.hrtime() + READING_BUDGET_NS
-  local files, codes = {}, {}
+  local files, codes, comments = {}, {}, {}
 
   return function(hit)
     local path = hit.filename
@@ -186,6 +186,11 @@ function M.judge(at, wanted)
 
       return assembler_role(codes[path], hit.lnum, pattern, wanted)
     elseif not wanted.symbols then
+      return nil
+    end
+
+    comments[path] = comments[path] or source_text.rows_in_comments(table.concat(lines, "\n"))
+    if comments[path][hit.lnum] then
       return nil
     end
 

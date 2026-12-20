@@ -42,6 +42,41 @@ local function assembler_comment(line, pos)
   return blank and blank + 1
 end
 
+-- The rows that start inside a /* comment */ that an earlier row opened. Of a search's hit only its own line is known, and
+-- the middle of such a comment shows nothing of it. Whole files are asked about by the hundred, so the text is crossed
+-- from one mark to the next.
+---@param text string
+---@return table<integer, true>
+function M.rows_in_comments(text)
+  local rows, row, pos, in_comment = {}, 1, 1, false
+
+  while true do
+    local first, last = text:find(in_comment and "*/" or "/*", pos, true)
+    local passed = text:sub(pos, last)
+    local _, newlines = passed:gsub("\n", "")
+
+    if in_comment then
+      for inside = row + 1, row + newlines do
+        rows[inside] = true
+      end
+    end
+
+    if not first then
+      return rows
+    end
+
+    local line = passed:match("^.*\n(.*)$") or passed
+    local _, quotes = line:gsub('"', "")
+
+    -- None in a string ("dir/*") or behind //.
+    if in_comment or (quotes % 2 == 0 and not line:find("//", 1, true)) then
+      in_comment = not in_comment
+    end
+
+    row, pos = row + newlines, last + 1
+  end
+end
+
 -- Comments blanked column for column, so what is left is code and every column still means the same.
 ---@param lines string[]
 ---@return string[]

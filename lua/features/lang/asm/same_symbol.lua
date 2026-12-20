@@ -20,9 +20,13 @@ local function in_c(path)
   return not reader.in_assembler(path) and not reader.in_linker_script(path)
 end
 
--- A line of code without its comments, as far as the line itself shows them.
-local function code_of(hit)
+-- A line of code without its comments. Those that an earlier line opened show only in the file.
+local function code_of(hit, starts_in_comment)
   local text = hit.text
+
+  if starts_in_comment then
+    text = text:match("%*/(.*)$") or ""
+  end
 
   if reader.in_assembler(hit.filename) then
     return source_text.without_comments({ text })[1]
@@ -85,8 +89,8 @@ end
 local NAMES = { symbol = names_symbol, macro = names_macro, define = names_define }
 
 -- Whether a line uses the word for what the cursor is on.
-local function is_use(hit, pattern, kind)
-  local line, is_c = code_of(hit), in_c(hit.filename)
+local function is_use(hit, pattern, kind, starts_in_comment)
+  local line, is_c = code_of(hit, starts_in_comment), in_c(hit.filename)
   local first, last = line:find(pattern)
 
   while first do
@@ -149,6 +153,20 @@ function M.among(at, hits, kind, definitions, included, await)
 
   local owners, declared = other_owners(at, hits, kind, homes, key, pace)
   local needs_declaration = kind == "symbol" and is_assembler
+  local in_comments = {}
+
+  local function starts_in_comment(hit)
+    local path = hit.filename
+
+    -- cscope, which names the function, lists no comments.
+    if hit.context then
+      return false
+    end
+
+    in_comments[path] = in_comments[path] or source_text.rows_in_comments(source_file.text(path) or "")
+
+    return in_comments[path][hit.lnum] == true
+  end
 
   return indexes.in_order(vim.tbl_filter(function(hit)
     local file = key(hit.filename)
@@ -160,7 +178,7 @@ function M.among(at, hits, kind, definitions, included, await)
       return false
     end
 
-    return is_use(hit, pattern, kind)
+    return is_use(hit, pattern, kind, false) and is_use(hit, pattern, kind, starts_in_comment(hit))
   end, hits))
 end
 

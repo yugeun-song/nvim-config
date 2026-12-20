@@ -499,13 +499,24 @@ local PROGRAM = {
   ["b/later.S"] = "#include <linkage.h>\nENTRY(later)\n\tb reset\nEND(later)\n",
   ["a/function.S"] = "#include <machine.h>\n\thandler far_handler, target = later\n",
   ["common/uses.c"] = "#include <reset.h>\nvoid uses(void)\n{\n  reset();\n  count(1);\n}\n",
+  ["common/prose.c"] = "/*\n   The reset vector, as reset\nreset (cold)\n*/\nint prose;\n",
+  ["a/prose.S"] = "/*\n * Calls reset(1) first.\n   bl reset\n */ bl reset\n\tnop // reset\n",
   ["common/own.c"] = "static void reset(void)\n{\n}\nvoid own(void)\n{\n  reset();\n}\n",
   ["common/both.c"] = 'int both(int x)\n{\n  return x;\n}\nvoid call_both(void)\n{\n  asm("bl both");\n}\n',
   ["common/member.c"] = "struct ops { int reset; } ops = { .reset = 1 };\n#ifdef reset\n#undef reset\n#endif\n",
 }
 
-local BUILT =
-  { "a/start.S", "a/later.S", "a/function.S", "common/uses.c", "common/own.c", "common/both.c", "common/member.c" }
+local BUILT = {
+  "a/start.S",
+  "a/later.S",
+  "a/function.S",
+  "a/prose.S",
+  "common/prose.c",
+  "common/uses.c",
+  "common/own.c",
+  "common/both.c",
+  "common/member.c",
+}
 
 -- The options of a gcc that clang refuses: what it read with fewer of them must not be asked with all of them again.
 local OPTIONS = { "aarch64-linux-gnu-gcc", "-mabi=lp64", "-DWITH_CHECKS", "-Iinclude", "-Ia/include", "-c" }
@@ -590,6 +601,7 @@ local function check_program(what)
       "reset",
       {
         "a/later.S:3",
+        "a/prose.S:4",
         "a/start.S:11",
         "a/start.S:3",
         "a/start.S:32",
