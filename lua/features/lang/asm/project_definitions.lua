@@ -38,7 +38,7 @@ end
 function M.indexed(at)
   local index = indexes.index(at.source.file)
   local hits = indexes.tags(at.source.buf, at.word, function(tag, path)
-    if at.in_comment then
+    if at.in_comment and not at.wants_uses then
       return true
     elseif tag.struct or tag.union or tag.class then
       return false
@@ -483,8 +483,8 @@ function M.find(at, wanted, included, lines_with, await)
 
   local is_defined = role == "definition" or role == "made"
 
-  -- Prose calls for no search through every file.
-  if at.in_comment or (is_defined and not (index and index.lacks_files())) then
+  -- Prose calls for no search through every file, unless all uses are asked for.
+  if (at.in_comment and not at.wants_uses) or (is_defined and not (index and index.lacks_files())) then
     return hits
   end
 

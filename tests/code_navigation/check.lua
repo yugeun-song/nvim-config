@@ -500,7 +500,8 @@ local PROGRAM = {
   ["a/function.S"] = "#include <machine.h>\n\thandler far_handler, target = later\n",
   ["common/uses.c"] = "#include <reset.h>\nvoid uses(void)\n{\n  reset();\n  count(1);\n}\n",
   ["common/prose.c"] = "/*\n   The reset vector, as reset\nreset (cold)\n*/\nint prose;\n",
-  ["a/prose.S"] = "/*\n * Calls reset(1) first.\n   bl reset\n */ bl reset\n\tnop // reset\n",
+  ["a/prose.S"] = "/*\n * Calls reset(1) first.\n   bl reset\n */ bl reset\n\tnop // reset, then later\n"
+    .. "#include <linkage.h>\n#include <machine.h>\n",
   ["common/own.c"] = "static void reset(void)\n{\n}\nvoid own(void)\n{\n  reset();\n}\n",
   ["common/both.c"] = 'int both(int x)\n{\n  return x;\n}\nvoid call_both(void)\n{\n  asm("bl both");\n}\n',
   ["common/member.c"] = "struct ops { int reset; } ops = { .reset = 1 };\n#ifdef reset\n#undef reset\n#endif\n",
@@ -574,6 +575,17 @@ local function check_names(what, key, cases)
   check(#wrong == 0, table.concat({ what, unpack(wrong) }, "\n     "))
 end
 
+local RESET_USES = {
+  "a/later.S:3",
+  "a/prose.S:4",
+  "a/start.S:11",
+  "a/start.S:3",
+  "a/start.S:32",
+  "a/start.S:10",
+  "common/uses.c:4",
+  "include/reset.h:1",
+}
+
 local function check_program(what)
   check_names(what .. ": gd", "gd", {
     { "a/start.S", "load_address x0", "load_address", "a/include/machine.h:4" },
@@ -599,17 +611,13 @@ local function check_program(what)
       "a/start.S",
       "ENTRY(reset)",
       "reset",
-      {
-        "a/later.S:3",
-        "a/prose.S:4",
-        "a/start.S:11",
-        "a/start.S:3",
-        "a/start.S:32",
-        "a/start.S:10",
-        "common/uses.c:4",
-        "include/reset.h:1",
-      },
+      RESET_USES,
     },
+    { "a/prose.S", "Calls reset(1)", "reset", RESET_USES },
+    { "a/prose.S", "*/ bl reset", "reset", RESET_USES },
+    { "a/prose.S", "then later", "later", { "a/function.S:2", "a/later.S:2", "a/later.S:7", "a/start.S:7" } },
+    { "a/prose.S", "Calls reset(1)", "Calls", { "a/prose.S:2" } },
+    { "a/prose.S", "   bl reset", "bl", { "a/prose.S:4" } },
     { "a/start.S", "load_address x0", "table", { "a/start.S:22", "a/start.S:24", "a/start.S:4" } },
     {
       "a/start.S",

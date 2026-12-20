@@ -245,6 +245,7 @@ end
 ---@field last integer
 ---@field word string
 ---@field in_comment boolean
+---@field wants_uses boolean? for gr: a comment's word is looked for in every file, as the code's are
 ---@field role "register"|"keyword"|"directive"|"number"|"string"|"instruction"|nil why it names no symbol
 ---@field statement asm_statement? in C, around a template's word
 ---@field operand { name: string?, offset: integer }? in C, when the word is an operand's own name, outside the template
@@ -301,6 +302,43 @@ function M.word_at_cursor()
     statement = statement,
     operand = operand,
   }
+end
+
+-- For a word of a comment the same word in the buffer's code, the next one or else the last one before: there it has the
+-- meaning that the comment speaks of. AT itself where the code does not hold it, or the cursor is in no comment.
+---@param at asm_word
+---@return asm_word
+function M.in_code(at)
+  if not at.in_comment then
+    return at
+  end
+
+  local source, pattern, row = at.source, statement_reader.whole_word(at.word), nil
+
+  for lnum, line in ipairs(source.code) do
+    if line:find(pattern) then
+      row = lnum
+      if lnum >= at.row then
+        break
+      end
+    end
+  end
+
+  if not row then
+    return at
+  end
+
+  local first = assert(source.code[row]:find(pattern))
+  local last = first + #at.word - 1
+
+  return vim.tbl_extend("force", at, {
+    row = row,
+    column = first,
+    first = first,
+    last = last,
+    in_comment = false,
+    role = statement_reader.reserved_as(source.code[row], first, last, register_style(source, nil)),
+  })
 end
 
 -- Whether the cursor is still where AT found its word: an answer that comes later must not move it.

@@ -196,7 +196,7 @@ local function own_uses(at)
   local pattern = reader.whole_word(at.word)
   local uses = rows_with(at.source, at.source.code, pattern)
 
-  if at.source.inline or at.in_comment then
+  if at.source.inline then
     vim.list_extend(uses, rows_with(at.source, at.source.lines, pattern))
   end
 
@@ -228,10 +228,7 @@ local function other_uses(at, await)
   local first = definitions[1]
   local is_macro = first ~= nil and first.text:find("%.macro%s+" .. reader.whole_word(at.word)) ~= nil
 
-  if at.in_comment and not (first and first.filename == at.source.file) then
-    -- Prose can name anything.
-    return indexes.in_order(project_lines(at, lines_with, await))
-  elseif not first and at.role == "instruction" then
+  if not first and at.role == "instruction" then
     return {}
   elseif first and first.filename == at.source.file and not is_macro then
     local _, is_exported = await(function(done)
@@ -243,11 +240,22 @@ local function other_uses(at, await)
     end
   end
 
-  local kind = is_macro and "macro" or "symbol"
+  local is_define = first ~= nil and first.text:find("^%s*#%s*define%s") ~= nil
+  local kind = is_macro and "macro" or is_define and "define" or "symbol"
   local lines = project_lines(at, lines_with, await)
   local elsewhere = same_symbol.among(at, lines, kind, definitions, included, await)
 
   return vim.list_extend(definitions, elsewhere)
+end
+
+-- A word of a comment means what the code calls so. One that no code holds is prose: where it stands, comments too.
+---@param at asm_word
+---@param await await
+---@return table[]
+local function prose_uses(at, await)
+  local own = rows_with(at.source, at.source.lines, reader.whole_word(at.word))
+
+  return vim.list_extend(own, indexes.in_order(project_lines(at, lookup.lines_with(at), await)))
 end
 
 local function show(at, hits, truncated)
@@ -264,11 +272,15 @@ local function show(at, hits, truncated)
 end
 
 function M.references()
-  local at = source_text.word_at_cursor()
+  local under_cursor = source_text.word_at_cursor()
 
-  if not at then
+  if not under_cursor then
     return vim.notify("No word under the cursor", vim.log.levels.INFO)
   end
+
+  local at = source_text.in_code(under_cursor)
+
+  at.wants_uses = true
 
   local in_buffer = local_uses(at)
 
@@ -277,10 +289,14 @@ function M.references()
   end
 
   lookup.run(at, function(await)
-    local uses = other_uses(at, await)
+    local uses, truncated = merged(own_uses(at), other_uses(at, await))
 
-    if source_text.is_current(at) then
-      show(at, merged(own_uses(at), uses))
+    if at.in_comment and #uses == 0 then
+      uses, truncated = merged(prose_uses(at, await))
+    end
+
+    if source_text.is_current(under_cursor) then
+      show(at, uses, truncated)
     end
   end)
 end
