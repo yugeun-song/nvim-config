@@ -5,23 +5,15 @@ local M = {}
 
 local LSP_PATIENCE_MS = 2000
 
-local COMPILE_DB_FILES = { "compile_commands.json", "compile_flags.txt" }
-
 -- File names as they are: a $NAME in one is no variable.
 local function normalize(path)
   return vim.fs.normalize(path, { expand_env = false })
 end
 
+-- Whether the project tells clangd how it is compiled.
 local function project_compile_db(file)
-  for dir in vim.fs.parents(file) do
-    for _, name in ipairs(COMPILE_DB_FILES) do
-      if vim.uv.fs_stat(dir .. "/" .. name) or vim.uv.fs_stat(dir .. "/build/" .. name) then
-        return true
-      end
-    end
-  end
-
-  return false
+  return require("features.lang.c.compile_commands").database_for(file) ~= nil
+    or require("features.util.upward_file").nearest("compile_flags.txt", vim.fs.dirname(file)) ~= nil
 end
 
 local function lsp_include(buf, done)
@@ -92,13 +84,9 @@ local function indexed_includes(buf, spelled)
     end
   end
 
-  local tagcase = vim.bo[buf].tagcase
+  local ctags, cscope = require("features.editor.code_search.backends.ctags"), require("features.lang.c.cscope")
 
-  vim.bo[buf].tagcase = "match"
-  local ok, tags = pcall(vim.fn.taglist, "^" .. vim.fn.escape(vim.fs.basename(spelled), [[\.*$^~[]]) .. "$")
-
-  vim.bo[buf].tagcase = tagcase
-  for _, tag in ipairs(ok and tags or {}) do
+  for _, tag in ipairs(ctags.named(buf, vim.fs.basename(spelled))) do
     if tag.kind == "F" or tag.kind == "file" then
       add(tag.filename)
     end
@@ -108,15 +96,9 @@ local function indexed_includes(buf, spelled)
     return found
   end
 
-  local db = require("features.util.upward_file").nearest("cscope.out", dir)
-
-  if db and vim.fn.executable("cscope") == 1 then
-    local base = vim.fs.dirname(db)
-    local pattern = spelled:gsub("[^%w/_-]", ".")
-    local res = vim.system({ "cscope", "-d", "-L", "-f", db, "-7", pattern }, { cwd = base, text = true }):wait(2000)
-
-    for line in vim.gsplit(res.stdout or "", "\n", { trimempty = true }) do
-      add(line:match("^%S+"), base)
+  if cscope.available(dir) then
+    for _, path in ipairs(cscope.files(spelled, dir)) do
+      add(path)
     end
 
     return found
@@ -189,20 +171,6 @@ local function system_header(path)
   return false
 end
 
-local function shared_dirs(a, b)
-  local n = 0
-
-  for i = 1, math.min(#a, #b) do
-    if a:byte(i) ~= b:byte(i) then
-      break
-    elseif a:byte(i) == 47 then
-      n = n + 1
-    end
-  end
-
-  return n
-end
-
 local function include_targets(buf, spelled, quoted, path, root, has_db)
   local file = normalize(vim.api.nvim_buf_get_name(buf))
 
@@ -227,23 +195,7 @@ local function include_targets(buf, spelled, quoted, path, root, has_db)
     found[1] = path
   end
 
-  local rank = {}
-
-  for i, p in ipairs(found) do
-    rank[p] = { shared_dirs(p, file), i }
-  end
-
-  table.sort(found, function(a, b)
-    local ra, rb = rank[a], rank[b]
-
-    if ra[1] ~= rb[1] then
-      return ra[1] > rb[1]
-    end
-
-    return ra[2] < rb[2]
-  end)
-
-  return found
+  return require("features.util.compare_paths").nearest_first(found, file)
 end
 
 local function builtin_gf()

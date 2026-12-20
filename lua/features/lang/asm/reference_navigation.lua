@@ -1,11 +1,16 @@
 -- gr in assembler, and in the templates of GNU C inline assembly: every use of the word, in the picker of <leader>i.
 -- What a name can reach says where to look: an operand, a numeric or .L label and a macro's parameter stay in the
--- buffer, a register or a keyword too; anything else may be used across the project.
-local clangd_asm = require("features.lang.asm.clangd_asm")
-local definition_navigation = require("features.lang.asm.definition_navigation")
-local indexes = require("features.lang.asm.symbol_indexes")
+-- buffer, a register, a keyword and a label that is not exported too; anything else may be used across the project, where
+-- other things may have the same name (same_symbol.lua).
+local compare_paths = require("features.util.compare_paths")
+local indexes = require("features.lang.c.symbol_indexes")
 local inline_templates = require("features.lang.asm.inline_templates")
+local lookup = require("features.lang.asm.definition_lookup")
+local own_definitions = require("features.lang.asm.own_definitions")
+local preprocessor = require("features.lang.asm.preprocessor")
+local project_definitions = require("features.lang.asm.project_definitions")
 local reader = require("features.lang.asm.statement_reader")
+local same_symbol = require("features.lang.asm.same_symbol")
 local search_job = require("features.editor.code_search.search_job")
 local source_text = require("features.lang.asm.source_text")
 
@@ -132,7 +137,7 @@ local function local_uses(at)
     return of_label
   end
 
-  local declared = definition_navigation.local_reference(at)
+  local declared = lookup.local_reference(at)
 
   if declared then
     return declared[1] and parameter_uses(at, declared[1]) or {}
@@ -147,11 +152,11 @@ local function local_uses(at)
 end
 
 local function merged(...)
-  local items, seen = {}, {}
+  local items, seen, key = {}, {}, compare_paths.remembering_key()
 
   for _, list in ipairs({ ... }) do
     for _, item in ipairs(list) do
-      local place = source_text.comparable(item.filename) .. ":" .. item.lnum
+      local place = key(item.filename) .. ":" .. item.lnum
 
       if not seen[place] then
         seen[place] = true
@@ -173,38 +178,76 @@ local function merged(...)
   return items, false
 end
 
--- done(hits): the uses of a #define that clangd_asm sees in the file and the headers it includes.
-local function macro_uses(at, done)
-  definition_navigation.preprocessed(at, function(defined)
-    local client = clangd_asm.client(at.source.buf)
+-- Every line of the project that holds the word: what its index and tags know, and the files themselves where they do not
+-- know it, or not all the files.
+local function project_lines(at, lines_with, await)
+  local hits, index = project_definitions.indexed(at)
 
-    if #defined == 0 or not client or not client:supports_method("textDocument/references") then
-      return done(defined)
-    end
+  if index and #index.uses(at.word) > 0 and not index.lacks_files() then
+    return hits
+  end
 
-    clangd_asm.request(client, "textDocument/references", at, { includeDeclaration = true }, function(used)
-      done(vim.list_extend(defined, used))
-    end)
-  end)
+  return vim.list_extend(hits, await(lines_with))
 end
 
--- done(hits): an index's answer, else ripgrep's over the project, and the word's tags.
-local function project_uses(at, done)
-  local index = indexes.index(vim.fs.dirname(at.source.file))
+-- Where the buffer itself uses the word: its lines as they are now, unsaved changes included; in C those outside the
+-- asm statements too.
+local function own_uses(at)
+  local pattern = reader.whole_word(at.word)
+  local uses = rows_with(at.source, at.source.code, pattern)
 
-  local function finish(hits)
-    local tags = indexes.tags(at.source.buf, at.word, function()
-      return true
+  if at.source.inline or at.in_comment then
+    vim.list_extend(uses, rows_with(at.source, at.source.lines, pattern))
+  end
+
+  return uses
+end
+
+-- Where the rest of the project uses what the word means here.
+---@param at asm_word
+---@param await await
+---@return table[]
+local function other_uses(at, await)
+  local lines_with = lookup.lines_with(at)
+  local definitions, is_preprocessed = await(function(done)
+    lookup.definitions(at, done, lines_with)
+  end)
+
+  if is_preprocessed then
+    local used = await(function(done)
+      preprocessor.locations("textDocument/references", at, { includeDeclaration = true }, done)
     end)
 
-    done(vim.list_extend(hits, tags))
+    local lines = project_lines(at, lines_with, await)
+    local elsewhere = same_symbol.among(at, lines, "define", definitions, lookup.included(at, await), await)
+
+    return vim.list_extend(vim.list_extend(definitions, used or {}), elsewhere)
   end
 
-  if index then
-    return finish(index.uses(at.word))
+  local included = lookup.included(at, await)
+  local first = definitions[1]
+  local is_macro = first ~= nil and first.text:find("%.macro%s+" .. reader.whole_word(at.word)) ~= nil
+
+  if at.in_comment and not (first and first.filename == at.source.file) then
+    -- Prose can name anything.
+    return indexes.in_order(project_lines(at, lines_with, await))
+  elseif not first and at.role == "instruction" then
+    return {}
+  elseif first and first.filename == at.source.file and not is_macro then
+    local _, is_exported = await(function(done)
+      own_definitions.made(at, included, done)
+    end)
+
+    if not is_exported and not own_definitions.is_shared_in_c(at) then
+      return same_symbol.in_including_files(at, await)
+    end
   end
 
-  indexes.ripgrep(at.source.buf, at.word, finish)
+  local kind = is_macro and "macro" or "symbol"
+  local lines = project_lines(at, lines_with, await)
+  local elsewhere = same_symbol.among(at, lines, kind, definitions, included, await)
+
+  return vim.list_extend(definitions, elsewhere)
 end
 
 local function show(at, hits, truncated)
@@ -233,22 +276,12 @@ function M.references()
     return show(at, (merged(in_buffer)))
   end
 
-  macro_uses(at, function(of_macro)
-    project_uses(at, function(in_project)
-      if not source_text.is_current(at) then
-        return
-      end
+  lookup.run(at, function(await)
+    local uses = other_uses(at, await)
 
-      -- The lines as they are now, unsaved changes included; in C those outside the templates too.
-      local pattern = reader.whole_word(at.word)
-      local own = rows_with(at.source, at.source.code, pattern)
-
-      if at.source.inline or at.in_comment then
-        vim.list_extend(own, rows_with(at.source, at.source.lines, pattern))
-      end
-
-      show(at, merged(of_macro, own, in_project))
-    end)
+    if source_text.is_current(at) then
+      show(at, merged(own_uses(at), uses))
+    end
   end)
 end
 

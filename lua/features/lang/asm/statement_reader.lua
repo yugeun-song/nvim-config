@@ -16,9 +16,10 @@ function M.in_header(path)
   return path:find("%.h%a*$") ~= nil
 end
 
--- Assigned symbols are a linker script's definitions: file.lds, file.ld, and the headers they share, vmlinux.lds.h.
+-- Assigned symbols are a linker script's definitions: file.lds, file.ld, file.lds.S before the preprocessor, and the
+-- headers they share, vmlinux.lds.h.
 function M.in_linker_script(path)
-  return path:find("%.lds?$") ~= nil or path:find("%.lds%.h$") ~= nil
+  return path:find("%.lds?$") ~= nil or path:find("%.lds%.[hS]$") ~= nil
 end
 
 -- A pattern that finds SYMBOL as a whole word.
@@ -78,7 +79,8 @@ function M.used_here(line, first, last)
   elseif statement:find("^%s*$") then
     return after:find("^%s*[,;%)]") == nil and after:find("%S") ~= nil
   elseif statement:find("^%s*%.macro%f[%s]") then
-    return false
+    -- The default of a parameter (target = name) is a use.
+    return statement:find("=%s*$") ~= nil
   elseif before:find("[*+%-/%%$#~!&|^%[]%s*$") then
     return true
   elseif statement:find("^%s*[%w_.$]+%s*%(") then
@@ -108,6 +110,18 @@ function M.only_used(line, pattern)
   return true
 end
 
+-- The preprocessor's directive that a row belongs to, "if" or "define" say; a directive may go on over several rows.
+---@param code string[]
+---@param row integer
+---@return string?
+function M.directive_at(code, row)
+  while row > 1 and code[row - 1]:find("\\%s*$") do
+    row = row - 1
+  end
+
+  return code[row]:match("^%s*#%s*(%l+)")
+end
+
 -- Whether this occurrence spells a definition. It only adds answers, so a form it misses costs nothing.
 function M.spelled_here(line, first, last)
   local before, after = line:sub(1, first - 1), line:sub(last + 1)
@@ -122,6 +136,9 @@ function M.spelled_here(line, first, last)
   after = after:gsub("^\\[%w_\\@()]*", "")
   if statement:find("^%s*%.?$") then
     return after:find("^%s*[:=]") ~= nil or vocabulary.ALIAS_DIRECTIVES[after:match("^%s+%.(%a+)%f[^%w_]")] ~= nil
+  elseif statement:find("^%s*[%a_][%w_]*%s*%(%s*$") then
+    -- A macro that only spells the symbol for the system: _C_LABEL(name): and C_SYMBOL_NAME(name:).
+    return after:find("^%s*%)%s*:") ~= nil or after:find("^%s*:%s*%)") ~= nil
   end
 
   for _, directive in ipairs(NAMING_DIRECTIVES) do
@@ -145,6 +162,25 @@ function M.spelled(line, pattern)
   end
 
   return false
+end
+
+-- The names that LINE defines for the assembler, as spelled_here sees them.
+---@return string[]
+function M.names_spelled(line)
+  local names = {}
+
+  -- Most lines say at a glance that they define nothing: no label, assignment or directive.
+  if line:find("^%s*#") or not line:find("[:=.]") then
+    return names
+  end
+
+  for first, name, after in line:gmatch("%f[%w_]()([%a_][%w_]*)()") do
+    if M.spelled_here(line, first, after - 1) then
+      names[#names + 1] = name
+    end
+  end
+
+  return names
 end
 
 -- Whether LINE gives the word a meaning of its own: #define, .macro, .req, .set or an assignment, not a label.
@@ -242,10 +278,13 @@ function M.reserved_as(line, first, last, style)
     is_register = vocabulary.is_x86_register(word)
   end
 
-  if is_register and not vocabulary.is_symbol_place(line, first, last, instruction) then
+  local is_head = statement:find("^%s*$") ~= nil and not line:find("^%s*[,)]", last + 1)
+
+  -- A register alone is the one of a C variable: register long number asm("x8").
+  if is_head and not (is_register and line:find("^%s*$", last + 1)) then
+    return "instruction"
+  elseif is_register and not vocabulary.is_symbol_place(line, first, last, instruction) then
     return "register"
-  elseif statement:find("^%s*$") then
-    return line:find("^%s*[,)]", last + 1) and nil or "instruction"
   end
 
   return instruction and vocabulary.is_operand_keyword(line, first, last, instruction) and "keyword" or nil
@@ -323,8 +362,9 @@ function M.numeric_label_uses(code, row, number)
   return rows
 end
 
--- Whether a list of parameters (a, b=5, c:req) names WORD.
+-- Whether a list of parameters (a, b=5, c:req) names WORD. A default value is none of them.
 local function lists(parameters, word)
+  parameters = parameters:gsub("=%s*[^%s,]+", "")
   for name in parameters:gmatch("%f[^%s,%z][%w_$.]+") do
     if name == word then
       return true
@@ -374,6 +414,56 @@ function M.closes(macro)
   local name = macro:lower()
 
   return name:find("^end") ~= nil or name:find("_end$") ~= nil or name:find("_end_%a+$") ~= nil
+end
+
+-- The column of the C macro that is called with the word at FIRST to LAST as one of its arguments, NAME(..., word, ...).
+-- nil for anything else, such as the address in leal (name - 1b)(%edi).
+---@return integer?
+function M.macro_around(line, first, last)
+  local statement = statement_before(line:sub(1, first - 1))
+  local blanks, arguments = statement:match("^(%s*)[%a_][%w_$]*%s*%((.*)$")
+
+  -- The dot of a local label, .Lname, stands before the word.
+  if not arguments or not arguments:find("^%s*%.?$") and not arguments:find(",%s*%.?$") then
+    return nil
+  end
+
+  return line:find("^%s*[,)]", last + 1) and first - #statement + #blanks or nil
+end
+
+-- The macro that stands right around a word, as in _C_LABEL(name): or jmp L(name). It spells a symbol its own way: the
+-- name with the system's underscore, or a local label that only shares it.
+---@return string?
+function M.wrapper(line, first, last)
+  return line:find("^%s*:?%s*%)", last + 1) and line:sub(1, first - 1):match("([%a_][%w_]*)%s*%(%s*$") or nil
+end
+
+-- Whether that call is of a macro that closes something.
+---@return boolean
+function M.closes_around(line, first, last)
+  local column = M.macro_around(line, first, last)
+
+  return column ~= nil and M.closes(line:match("^[%w_$]+", column))
+end
+
+-- Whether that call may define the word, by the macro's name alone: one that opens something takes the name first, one
+-- that closes something may name its end after that (SYM_DATA_END_LABEL(name, linkage, name_end)), and an alias is first
+-- or last (SYM_FUNC_ALIAS(alias, name), weak_alias (name, alias)). A call in an expression, A(name) && B(other), makes
+-- nothing.
+---@return boolean
+function M.may_make(line, first, last)
+  local column = M.macro_around(line, first, last)
+
+  if not column then
+    return false
+  end
+
+  local after = ("(" .. line:sub(last + 1)):match("^%b()(.*)$") or ""
+  local is_first = line:sub(column, first - 1):find("^[%w_$]+%s*%(%s*%.?$") ~= nil
+  local is_statement = after:find("^%s*$") ~= nil or after:find("^%s*[;\\]") ~= nil
+  local is_alias = line:match("^[%w_$]+", column):lower():find("alias", 1, true) ~= nil
+
+  return is_statement and (is_alias or is_first ~= M.closes_around(line, first, last))
 end
 
 return M

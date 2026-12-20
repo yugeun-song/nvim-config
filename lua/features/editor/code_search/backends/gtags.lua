@@ -1,5 +1,9 @@
 -- GNU Global from the buffer's directory (global -x, -rx, -sx, -gx, -Px).
+local outdated_index = require("features.editor.code_search.outdated_index")
 local search_job = require("features.editor.code_search.search_job")
+local source_file = require("features.util.source_file")
+
+local PATIENCE_MS = 2000
 
 local M = {
   name = "gtags",
@@ -12,8 +16,6 @@ local M = {
     { name = "path", label = "paths", flag = "-P" },
   },
 }
-
-local WIN = vim.fn.has("win32") == 1
 
 -- The tree whose GTAGS global reads from DIR: the nearest one above it, else $GTAGSROOT's.
 ---@param dir string
@@ -34,35 +36,79 @@ end
 ---@param flag string?
 ---@param pattern string
 ---@return string[]
-function M.argv(flag, pattern)
-  local argv = { "global", "--result=grep", "-a" }
+local function argv(flag, pattern)
+  local args = { "global", "--result=grep", "-a" }
 
   if flag then
-    argv[#argv + 1] = flag
+    args[#args + 1] = flag
   end
 
-  return vim.list_extend(argv, { "--", pattern })
+  return vim.list_extend(args, { "--", pattern })
 end
 
 -- The hits in global's output lines.
 ---@param lines string[]
----@return { filename: string, lnum: integer, text: string, file_only: boolean? }[]
-function M.hits(lines)
+---@return { filename: string, lnum: integer, text: string }[]
+local function hits_in(lines)
   local hits = {}
 
   for _, line in ipairs(lines) do
     local path, lnum, text = line:match("^(.-):(%d+):(.*)$")
 
-    if path and not (WIN and path:match("^[/\\][/\\]")) then
+    if path and not source_file.is_share(path) then
       hits[#hits + 1] = {
         filename = vim.fs.normalize(path, { expand_env = false }),
         lnum = tonumber(lnum),
-        text = vim.trim(text),
+        text = text,
       }
     end
   end
 
   return hits
+end
+
+-- The hits as the files are now, for a query's flag. global shows the text that is at a hit's old line today, or another
+-- file's when the file is gone, so a line is known again only by the word it must hold. For -g it reads the files
+-- themselves, and -P names no line.
+---@param hits table[]
+---@param dir string
+---@param flag string?
+---@param pattern string
+---@return table[] current
+---@return string[] gone the files the index names that are no more
+---@return string index
+local function held_to_files(hits, dir, flag, pattern)
+  local index = vim.fs.joinpath(M.root(dir) or dir, "GTAGS")
+  local word = flag ~= "-g" and flag ~= "-P" and pattern:match("^[%w_]+$")
+  local evidence = word and { word = word, is_definition = flag == nil } or {}
+  local current, gone = outdated_index.current(hits, index, evidence)
+
+  return current, gone, index
+end
+
+-- global's answer for a file in DIR, waited for at most PATIENCE_MS.
+---@param flag string?
+---@param pattern string
+---@param dir string
+---@return table[] hits
+---@return string[] gone the files the index names that are no more
+function M.query(flag, pattern, dir)
+  if pattern == "" or vim.fn.executable("global") == 0 or not M.root(dir) then
+    return {}, {}
+  end
+
+  local ran, result = pcall(function()
+    return vim.system(argv(flag, pattern), { cwd = dir, text = true }):wait(PATIENCE_MS)
+  end)
+
+  if not ran or result.code ~= 0 then
+    return {}, {}
+  end
+
+  local hits = hits_in(vim.split(result.stdout or "", "\n", { trimempty = true }))
+  local current, gone = held_to_files(hits, dir, flag, pattern)
+
+  return current, gone
 end
 
 function M.offer(ctx)
@@ -80,19 +126,20 @@ function M.offer(ctx)
 end
 
 function M.search(kind, pattern, ctx, done)
-  return search_job.lines(M.argv(kind.flag, pattern), ctx.dir, function(lines, result, truncated)
+  return search_job.lines(argv(kind.flag, pattern), ctx.dir, function(lines, result, truncated)
     if result.code ~= 0 and not truncated then
       return done(nil, search_job.failure("gtags", result), vim.log.levels.ERROR)
     end
 
-    local entries = M.hits(lines)
+    local entries, gone, index = held_to_files(hits_in(lines), ctx.dir, kind.flag, pattern)
 
+    outdated_index.report(index, gone)
     for _, entry in ipairs(entries) do
-      entry.file_only = kind.name == "path"
+      entry.file_only, entry.text = kind.name == "path", vim.trim(entry.text)
     end
 
     if truncated then
-      return done(entries, ("gtags: only the first %d hits; narrow the pattern"):format(#entries), vim.log.levels.WARN)
+      return done(entries, ("gtags: only the first %d hits; narrow the pattern"):format(#lines), vim.log.levels.WARN)
     end
 
     done(entries)

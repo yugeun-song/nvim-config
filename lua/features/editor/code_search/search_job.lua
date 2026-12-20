@@ -73,8 +73,16 @@ function M.run(what, start, show)
   end
 end
 
--- argv's stdout lines, at most MAX_RESULTS; done(lines, result, truncated) on the main loop. Returns a stop function.
-function M.lines(argv, cwd, done)
+-- argv's stdout lines, at most LIMIT or MAX_RESULTS; done(lines, result, truncated) on the main loop. Returns a stop
+-- function.
+---@param argv string[]
+---@param cwd string
+---@param done fun(lines: string[], result: table, truncated: boolean)
+---@param limit integer?
+---@return fun()
+function M.lines(argv, cwd, done, limit)
+  limit = limit or M.MAX_RESULTS
+
   local lines, rest, truncated = {}, "", false
   local proc
   local ok, err = pcall(function()
@@ -100,7 +108,7 @@ function M.lines(argv, cwd, done)
           lines[#lines + 1] = data:sub(from, newline - 1):gsub("\r$", "")
           from = newline + 1
 
-          if #lines >= M.MAX_RESULTS then
+          if #lines >= limit then
             truncated = true
             pcall(proc.kill, proc, "sigterm")
 

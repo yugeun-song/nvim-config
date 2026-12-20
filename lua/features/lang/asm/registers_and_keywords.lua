@@ -1,6 +1,6 @@
 -- The words of x86, ARM, RISC-V and PTX assembly that name no symbol: registers, and operands an instruction reserves.
 -- The painter colours them (syntax_highlighting.lua), and gd looks for no C definition of one
--- (definition_navigation.lua). A word that could as well be a symbol is left out, or counts for its instruction only.
+-- (definition_lookup.lua). A word that could as well be a symbol is left out, or counts for its instruction only.
 local M = {}
 
 local function set(words)
@@ -44,8 +44,6 @@ local other_patterns = {
   "^[zp]%d+%.[bhsdq]$",
   "^pmpcfg%d+$",
   "^pmpaddr%d+$",
-  "_el[0-3]$",
-  "_el12$",
 }
 
 local function matches(word, patterns)
@@ -58,6 +56,14 @@ local function matches(word, patterns)
   return false
 end
 
+-- AArch64 names a system register by its exception level. mrs, msr and the macros named after them take one; anywhere
+-- else such a name is a symbol's: bl init_el1.
+local function is_system_register(word)
+  return word:find("_el[0-3]$") ~= nil or word:find("_el12$") ~= nil
+end
+
+local TAKES_SYSTEM_REGISTER = "^m[rs][rs]"
+
 function M.is_x86_register(word)
   return matches(word:lower(), x86_patterns)
 end
@@ -65,7 +71,7 @@ end
 function M.is_register(word)
   word = word:lower()
 
-  return registers[word] or matches(word, x86_patterns) or matches(word, other_patterns)
+  return registers[word] or matches(word, x86_patterns) or matches(word, other_patterns) or is_system_register(word)
 end
 
 function M.is_att_register(word)
@@ -141,6 +147,7 @@ local takes_symbol = {}
 ---@param first integer
 ---@param last integer
 ---@param instruction string?
+---@return boolean
 function M.is_symbol_place(line, first, last, instruction)
   local previous = line:sub(first - 1, first - 1)
 
@@ -151,6 +158,8 @@ function M.is_symbol_place(line, first, last, instruction)
     or line:find("^%([%s,]*%%", last + 1)
   then
     return true
+  elseif is_system_register(line:sub(first, last):lower()) then
+    return (instruction or ""):lower():find(TAKES_SYSTEM_REGISTER) == nil
   elseif not instruction or M.is_x86_register(line:sub(first, last)) then
     return false
   elseif line:find("^%s*,", last + 1) and instruction:sub(1, 1) ~= "." then

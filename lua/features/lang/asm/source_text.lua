@@ -213,6 +213,7 @@ end
 ---@field role "register"|"keyword"|"directive"|"number"|"string"|"instruction"|nil why it names no symbol
 ---@field statement asm_statement? in C, around a template's word
 ---@field operand { name: string?, offset: integer }? in C, when the word is an operand's own name, outside the template
+---@field included included_files? what the buffer includes, once it was asked for (definition_lookup.lua)
 
 -- The word under the cursor, or the next one on the line, as <cword> finds it. nil without one, and in C outside a
 -- .macro, an asm statement's template and its operands' names.
@@ -273,17 +274,6 @@ function M.is_current(at)
   return vim.api.nvim_get_current_win() == at.win
     and vim.api.nvim_win_get_buf(at.win) == at.source.buf
     and vim.deep_equal(vim.api.nvim_win_get_cursor(at.win), { at.row, at.column - 1 })
-end
-
-local FOLD = vim.fn.has("win32") == 1
-
--- One form for paths from tags, cscope and buffers: Windows writes the same file with either separator and in any case.
----@param path string
----@return string
-function M.comparable(path)
-  path = vim.fs.normalize(vim.fn.fnamemodify(path, ":p"), { expand_env = false })
-
-  return FOLD and path:lower() or path
 end
 
 return M

@@ -3,6 +3,7 @@
 -- only what the preprocessor and the target take is kept from the project's command: include directories,
 -- definitions, and the options that predefine macros. Anything else (outputs, plugins, -specs) is dropped.
 local compile_commands = require("features.lang.c.compile_commands")
+local conditional_code = require("features.lang.asm.conditional_code")
 
 local M = {}
 
@@ -102,6 +103,14 @@ function M.guessed_includes(root)
   return flags
 end
 
+-- What to define for a project that does not say how it assembles: some have a name of their own for __ASSEMBLER__.
+---@return string[]
+function M.guessed_definitions()
+  return vim.tbl_map(function(name)
+    return "-D" .. name
+  end, conditional_code.defined_names())
+end
+
 local function program_name(path)
   return (vim.fs.basename((tostring(path or ""):gsub("\\", "/"))):lower():gsub("%.exe$", ""))
 end
@@ -166,7 +175,7 @@ end
 -- The C mode command for FILE that the arguments of a compile command amount to.
 ---@param argv string[]
 ---@param file string
----@return string[] command, boolean has_target
+---@return string[]
 function M.translate(argv, file)
   local out = vim.list_extend({ DRIVER }, M.BASE)
   local first = 1
@@ -220,25 +229,71 @@ function M.translate(argv, file)
 
   out[#out + 1] = file
 
-  return out, has_target or type(target) == "string"
+  return out
 end
 
--- The command without its target and the target's own options: clang knows fewer targets than there are cross
--- compilers, and refuses the rest.
-local function without_target(command)
-  local out, i = {}, 1
+---@class include_search where a command has an #include looked for
+---@field directory string the one its relative paths start from
+---@field quoted string[] directories for "name" only
+---@field angled string[] directories for both
+---@field forced string[] files included before the first line
+
+-- Where a translated command looks for headers.
+---@param command c_mode_command
+---@return include_search
+function M.include_search(command)
+  local search = { directory = command.workingDirectory, quoted = {}, angled = {}, forced = {} }
+  local later = {}
+  local lists = {
+    ["-iquote"] = search.quoted,
+    ["-I"] = search.angled,
+    ["-isystem"] = later,
+    ["-idirafter"] = later,
+    ["-include"] = search.forced,
+  }
+
+  for i, argument in ipairs(command.compilationCommand) do
+    local list, value = lists[argument], command.compilationCommand[i + 1]
+
+    -- The guessed directories are written in one word.
+    if vim.startswith(argument, "-I") and #argument > 2 then
+      list, value = search.angled, argument:sub(3)
+    end
+
+    if list and value then
+      list[#list + 1] = vim.fn.isabsolutepath(value) == 1 and value or vim.fs.joinpath(search.directory, value)
+    end
+  end
+
+  vim.list_extend(search.angled, later)
+
+  return search
+end
+
+-- The command without its machine options, and without its target if KEEPS_TARGET is false: gcc has options that clang
+-- does not know (-mabi=lp64 for AArch64), and there are more cross compilers than clang knows targets. What it left out
+-- comes second.
+local function reduced(command, keeps_target)
+  local out, left_out, i = {}, {}, 1
 
   while i <= #command do
-    if command[i] == "-target" then
-      i = i + 1
-    elseif not vim.startswith(command[i], "--target=") and not is_machine_option(command[i]) then
-      out[#out + 1] = command[i]
+    local argument = command[i]
+    local names_target = argument == "-target" or vim.startswith(argument, "--target=")
+
+    if is_machine_option(argument) or (names_target and not keeps_target) then
+      left_out[#left_out + 1] = argument
+      if argument == "-target" then
+        i = i + 1
+        left_out[#left_out + 1] = command[i]
+      end
+    else
+      out[#out + 1] = argument
     end
 
     i = i + 1
   end
 
-  return out
+  return out, table.concat(left_out, " ")
 end
 
 -- The flags of the compile_flags.txt nearest to FILE.
@@ -263,41 +318,63 @@ local function flags_file(file)
   return { directory = vim.fs.dirname(path), arguments = arguments }
 end
 
--- done(commands): what to give clangd for FILE, the best first: the project's command for it, its compile_flags.txt,
--- the command of the file nearest to it, or the project's root as an include directory. A command with a target is
--- followed by the same one without.
+---@class c_mode_command
+---@field workingDirectory string
+---@field compilationCommand string[]
+---@field machine string? what it says of the machine beyond the command after it in the list
+
+-- done(commands, is_known): what to give clangd for FILE, the best first: the project's command for it, else its
+-- compile_flags.txt; or a guess, the command of the file nearest to it or the project's root as an include directory. A
+-- command is followed by the same one without its machine options, and that by one without its target.
 ---@param file string
 ---@param root string?
----@param done fun(commands: { workingDirectory: string, compilationCommand: string[] }[])
+---@param done fun(commands: c_mode_command[], is_known: boolean)
 function M.for_file(file, root, done)
-  local function finish(entry)
-    local arguments = entry and compile_commands.arguments(entry)
-      or vim.list_extend({ DRIVER }, M.guessed_includes(root))
+  local function finish(entry, is_known)
+    local arguments = vim.list_slice(entry and compile_commands.arguments(entry) or { DRIVER })
 
-    local directory = entry and type(entry.directory) == "string" and entry.directory or root or vim.fs.dirname(file)
-    local command, has_target = M.translate(arguments, file)
-    local commands = { { workingDirectory = directory, compilationCommand = command } }
-
-    if has_target then
-      commands[2] = { workingDirectory = directory, compilationCommand = without_target(command) }
+    if not entry then
+      vim.list_extend(arguments, M.guessed_includes(root))
     end
 
-    done(commands)
+    if not is_known then
+      vim.list_extend(arguments, M.guessed_definitions())
+    end
+
+    local directory = entry and type(entry.directory) == "string" and entry.directory or root or vim.fs.dirname(file)
+    local command = M.translate(arguments, file)
+    local commands = { { workingDirectory = directory, compilationCommand = command } }
+
+    for _, keeps_target in ipairs({ true, false }) do
+      local fewer, left_out = reduced(command, keeps_target)
+
+      if left_out ~= "" then
+        commands[#commands].machine = left_out
+        commands[#commands + 1] = { workingDirectory = directory, compilationCommand = fewer }
+        command = fewer
+      end
+    end
+
+    done(commands, is_known)
   end
 
   local database = compile_commands.database_for(file)
 
+  local flags = flags_file(file)
+
   if not database then
-    return finish(flags_file(file))
+    return finish(flags, flags ~= nil)
   end
 
   compile_commands.entry_for(database, file, { extensions = { "s", "sx", "asm" } }, function(entry)
-    entry = entry or flags_file(file)
+    entry = entry or flags
     if entry then
-      return finish(entry)
+      return finish(entry, true)
     end
 
-    compile_commands.nearest_entry(database, file, finish)
+    compile_commands.nearest_entry(database, file, function(nearest)
+      finish(nearest, false)
+    end)
   end)
 end
 

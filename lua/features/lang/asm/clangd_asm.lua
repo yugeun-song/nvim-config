@@ -1,11 +1,9 @@
 -- clangd_asm: a second clangd, for assembler files, that reads them as C. Of its answers only what the preprocessor did
--- is true: the file an #include names, a word's #define, a macro's uses. gd, gr and K ask it for that
--- (definition_navigation.lua), gf for headers (lua/features/lang/c/include_gf.lua), and nothing else is offered.
+-- is true. gd, gr and K ask it for that (preprocessor.lua), gf for headers (lua/features/lang/c/include_gf.lua), and
+-- nothing else is offered.
 local c_mode_command = require("features.lang.asm.c_mode_command")
 
 local M = { NAME = "clangd_asm" }
-
-local PATIENCE_MS = 2000
 
 local KEPT_CAPABILITIES =
   { "positionEncoding", "textDocumentSync", "definitionProvider", "hoverProvider", "referencesProvider" }
@@ -16,55 +14,37 @@ function M.client(buf)
   return vim.lsp.get_clients({ bufnr = buf, name = M.NAME })[1]
 end
 
--- done(hits): the locations clangd_asm answers for a word, none after PATIENCE_MS: { filename, lnum, col, text } each.
+-- The project's command for each buffer that clangd reads with one, and the files that it was given a command for.
+local commands = {} ---@type table<integer, c_mode_command>
+local has_command = {} ---@type table<string, boolean>
+
+-- What clangd refused to read a file with. It is not asked again: clangd 23 crashes on a command that names no target it
+-- knows, once it has read the file with another one.
+local refused = {} ---@type table<string, boolean>
+
+-- The command that the project compiles the buffer with, in C mode; nil where the project does not say.
+---@param buf integer
+---@return c_mode_command?
+function M.command(buf)
+  return commands[buf]
+end
+
+-- Has clangd read FILE with a command.
 ---@param client vim.lsp.Client
----@param method string
----@param at asm_word
----@param context table?
----@param done fun(hits: table[])
-function M.request(client, method, at, context, done)
-  local buf, encoding = at.source.buf, client.offset_encoding
-  local character = vim.str_utfindex(at.source.lines[at.row], encoding, at.first - 1, false)
+---@param file string
+---@param command c_mode_command
+function M.give_command(client, file, command)
+  has_command[file] = true
 
-  local params = {
-    textDocument = vim.lsp.util.make_text_document_params(buf),
-    position = { line = at.row - 1, character = character },
-    context = context,
-  }
-
-  local timer
-  local is_answered = false
-
-  local function finish(hits)
-    if is_answered then
-      return
-    end
-
-    is_answered = true
-    if timer and not timer:is_closing() then
-      timer:close()
-    end
-
-    done(hits)
+  -- On Windows clangd keys these by the native spelling of the path.
+  if vim.fn.has("win32") == 1 then
+    file = file:gsub("/", "\\")
+    command = vim.tbl_extend("force", command, { workingDirectory = command.workingDirectory:gsub("/", "\\") })
   end
 
-  local sent, id = client:request(method, params, function(err, result)
-    local locations = not err and result or {}
-
-    locations = vim.islist(locations) and locations or { locations }
-    finish(vim.tbl_map(function(item)
-      return { filename = item.filename, lnum = item.lnum, col = item.col - 1, text = item.text or "" }
-    end, vim.lsp.util.locations_to_items(locations, encoding)))
-  end, buf)
-
-  if not sent then
-    return finish({})
-  end
-
-  timer = vim.defer_fn(function()
-    pcall(client.cancel_request, client, id)
-    finish({})
-  end, PATIENCE_MS)
+  client:notify("workspace/didChangeConfiguration", {
+    settings = { compilationDatabaseChanges = { [file] = command } },
+  })
 end
 
 -- In C a $ belongs to the identifier after it, so AT&T's $SIZE is no use of the macro SIZE; the assembler's
@@ -120,7 +100,7 @@ local function make_readable(client, buf)
     position = { line = 0, character = 0 },
   }
 
-  local function probe(unreadable)
+  local function probe(unreadable, readable)
     if client:is_stopped() or not client.attached_buffers[buf] then
       return
     end
@@ -128,12 +108,18 @@ local function make_readable(client, buf)
     client:request("textDocument/definition", params, function(err)
       if err and err.code ~= codes.RequestCancelled and err.code ~= codes.ContentModified then
         unreadable()
+      elseif readable then
+        readable()
       end
     end, buf)
   end
 
-  local function try(commands, i)
-    local command = commands[i]
+  local function try(candidates, i, is_known)
+    while candidates[i] and refused[candidates[i].machine or ""] do
+      i = i + 1
+    end
+
+    local command = candidates[i]
 
     if not command then
       vim.lsp.buf_detach_client(buf, client.id)
@@ -144,26 +130,35 @@ local function make_readable(client, buf)
       return
     end
 
-    -- On Windows clangd keys these by the native spelling of the path.
-    if vim.fn.has("win32") == 1 then
-      file = file:gsub("/", "\\")
-      command.workingDirectory = command.workingDirectory:gsub("/", "\\")
-    end
-
-    client:notify("workspace/didChangeConfiguration", {
-      settings = { compilationDatabaseChanges = { [file] = command } },
-    })
-
+    M.give_command(client, file, command)
     probe(function()
-      try(commands, i + 1)
+      try(candidates, i + 1, is_known)
+    end, function()
+      commands[buf] = is_known and command or nil
+      for tried = 1, i - 1 do
+        refused[candidates[tried].machine] = true
+      end
     end)
   end
 
-  probe(function()
-    c_mode_command.for_file(file, client.root_dir, function(commands)
+  local function read_with_command()
+    c_mode_command.for_file(file, client.root_dir, function(candidates, is_known)
       if not client:is_stopped() and client.attached_buffers[buf] then
-        try(commands, 1)
+        try(candidates, 1, is_known)
       end
+    end)
+  end
+
+  if has_command[file] then
+    -- clangd reads it already, with the command of a file that includes it.
+    return read_with_command()
+  end
+
+  probe(read_with_command, function()
+    -- It reads the file as it is, where a configuration of clangd's gives it flags. The command then serves for the
+    -- files that this one includes.
+    c_mode_command.for_file(file, client.root_dir, function(candidates, is_known)
+      commands[buf] = is_known and candidates[1] or nil
     end)
   end)
 end
@@ -184,14 +179,21 @@ function M.server()
     },
     cmd_env = { TMPDIR = tmp, TMP = tmp, TEMP = tmp },
     filetypes = { "asm" },
-    root_markers = require("features.lang.asm.symbol_indexes").ROOT_MARKERS,
+    root_markers = require("features.lang.c.symbol_indexes").ROOT_MARKERS,
     -- Whole texts, so that a $ is never sent apart from what follows it.
     flags = { allow_incremental_sync = false },
-    handlers = { ["textDocument/publishDiagnostics"] = function() end },
+    handlers = {
+      ["textDocument/publishDiagnostics"] = function() end,
+      ["textDocument/inactiveRegions"] = function(_, params)
+        require("features.lang.asm.preprocessor").remember_left_out(params)
+      end,
+    },
+    capabilities = { textDocument = { inactiveRegionsCapabilities = { inactiveRegions = true } } },
     before_init = function(params, config)
       local given = type(params.initializationOptions) == "table" and params.initializationOptions or {}
       local flags = vim.list_extend(vim.list_slice(c_mode_command.BASE), given.fallbackFlags or {})
 
+      vim.list_extend(flags, c_mode_command.guessed_definitions())
       vim.list_extend(flags, c_mode_command.guessed_includes(config.root_dir))
       params.initializationOptions = vim.tbl_extend("force", given, { fallbackFlags = flags })
       config.init_options = params.initializationOptions
