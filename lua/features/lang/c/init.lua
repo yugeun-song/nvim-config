@@ -1,4 +1,5 @@
--- C-family buffers: indentation from the project, else the C coding style's; gf on #include; <C-]> through tags.
+-- C-family buffers: indentation from the project, else the C coding style's; gf on #include; <C-]> through tags; clangd's
+-- answers held to the files and the program as they are.
 -- The macro painter starts with the assembly painters (lua/plugins/lang/asm.lua), whose scanner it shares.
 local M = {}
 
@@ -45,6 +46,8 @@ function M.setup()
     end,
     desc = "Clear LSP tagfunc on C, C++, CUDA and assembler buffers so <C-]> falls back to tags file",
   })
+
+  require("features.lang.c.clangd_answers").setup()
 end
 
 return M
