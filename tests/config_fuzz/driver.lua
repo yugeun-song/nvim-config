@@ -268,7 +268,12 @@ local ACTIONS = {
   close = {
     3,
     function()
-      if vim.fn.winnr("$") < 2 then
+      -- A hover or a notice floats: closing the window below it would close the last one.
+      local windows = vim.tbl_filter(function(win)
+        return vim.api.nvim_win_get_config(win).relative == ""
+      end, vim.api.nvim_tabpage_list_wins(0))
+
+      if #windows < 2 then
         return nil
       end
 
