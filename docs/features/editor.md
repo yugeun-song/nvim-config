@@ -155,6 +155,7 @@ Search by a typed pattern instead of the word under the cursor (`code_search/`).
 
 - cscope takes the `<leader>i` kinds (`s g c d t e f i a`) through `:Cscope find`; gtags takes definition, reference, symbol, grep and path.
 - ripgrep searches `<leader>/`'s root with its settings and skips index files. Without `rg`, fd searches file names.
+- The hits of an index are held to the files as they are now (`outdated_index.lua`): one in a file that is gone is dropped, and a line that moved since the index was built is found again by its text or its name. An index that names files that are gone is told of once: it does not know newer files either.
 - Tools this buffer lacks are not listed; `:CodeSearch` with one reports why and runs nothing. One search at a time: a notice after 1 s, a stop at 30 s.
 
 ### Keys and commands

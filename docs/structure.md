@@ -44,7 +44,8 @@ nvim-config/
 ├── scripts/                     check_repository.lua, update_credits.lua, reset_to_fresh_clone.lua, open-at.lua,
 │                                wsl.lua, alive_lsp_over_stdio.lisp
 ├── tests/                       containers/ (by hand, Linux host), managed_paths/, msvc_compile_database/,
-│                                windows_ime_helper/, windows_wsl_bridge/, focus_events/, config_fuzz/
+│                                windows_ime_helper/, windows_wsl_bridge/, focus_events/, config_fuzz/,
+│                                code_navigation/
 └── docs/                        this documentation; docs/features/ has one page per category, agent-guide.md the
                                  agents' guide to this repository, agent-rules.md the rules that the author's repositories share
 ```
@@ -74,12 +75,12 @@ A spec and its code share a path: `lua/plugins/<category>/<name>.lua` has its co
 |---|---|
 | `plugins/ui/statusline.lua` | `features/ui/statusline.lua` |
 | `plugins/editor/korean_input.lua` | `features/editor/korean_input/` (`init.lua`, `backends.lua`, `indicator.lua`) |
-| `plugins/lang/c.lua` | `features/lang/c/` (indentation, coding style, `#include` gf, clangd, compile databases, cscope, all `#if` branches, macro bodies, MSVC) |
-| `plugins/lang/asm.lua` | `features/lang/asm/` (colours; `gd`, `gr` and `K` in assembler and inline assembly; the second clangd) |
+| `plugins/lang/c.lua` | `features/lang/c/` (indentation, coding style, `#include` gf, clangd, its configuration and its answers held to the files and the program as they are, compile databases, cscope, what the project's indexes and files say of a name, all `#if` branches, macro bodies, MSVC) |
+| `plugins/lang/asm.lua` | `features/lang/asm/` (colours; `gd`, `gr` and `K` in assembler and inline assembly: what the file defines, what it includes, the rest of the project; the second clangd and what it says of the preprocessor) |
 | `plugins/dap/core.lua` | `features/dap/core/` (`init.lua`, `sessions/`, `panels/`) |
 | `plugins/util/managed_paths.lua` | `features/util/managed_paths.lua` |
 
-Code that no single spec owns sits in its category under its own name: `features/util/storage.lua` (the configuration's own files), `features/util/path_variable.lua`, `edit_file.lua`, `buffer_by_name.lua` and `telescope_exact.lua` (PATH, opening and finding files by their exact name, in pickers too), `features/util/upward_file.lua` and `uri.lua` (what Neovim 0.12 and 0.13 do or name differently), `features/util/windows/` (Windows only), `features/ui/terminal_background.lua` (started by `init.lua`).
+Code that no single spec owns sits in its category under its own name: `features/util/storage.lua` (the configuration's own files), `features/util/path_variable.lua`, `edit_file.lua`, `buffer_by_name.lua` and `telescope_exact.lua` (PATH, opening and finding files by their exact name, in pickers too), `features/util/compare_paths.lua` and `source_file.lua` (paths compared, and files read by a name that an index or a server gave), `features/util/steps.lua` (callbacks written as a sequence, long work in parts), `features/util/upward_file.lua` and `uri.lua` (what Neovim 0.12 and 0.13 do or name differently), `features/util/windows/` (Windows only), `features/ui/terminal_background.lua` (started by `init.lua`).
 
 ## Why this layout
 

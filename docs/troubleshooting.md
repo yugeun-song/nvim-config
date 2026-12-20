@@ -44,4 +44,5 @@
 - **The terminal background stays** inside tmux, screen, Zellij and a nested Neovim: the OSC 11 follow is skipped there.
 - **The `한`/`EN` indicator needs fcitx5** on Linux; with ibus or fcitx4 the IME still returns to English.
 - **The indicator stops following, or the IME stays in Hangul after Insert**: Neovim believes it has no focus. It drops a focus event that arrives while a `FocusLost` or `FocusGained` autocmd still runs, so an autocmd that waits there (`vim.wait`, `:sleep`, a blocking `system()`) loses the next one. Switching to another window and back repairs it; the autocmd belongs in `vim.schedule`.
+- **`… is outdated: … is gone`**: `cscope.out`, `GTAGS` or `compile_commands.json` names files that are no more, so it was built before the files that came in their place, and what it answers lacks those. Build it again (`make cscope`, `gtags`, the build system's export). Places in files that only changed are corrected without it ([languages](features/lang.md#c-and-c)).
 - **No swap files**: an unsaved buffer is not recovered after a crash.

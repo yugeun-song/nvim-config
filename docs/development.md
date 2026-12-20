@@ -77,6 +77,15 @@ Only this command starts it. When it ends or is interrupted it removes everythin
 
 `nvim -l tests/focus_events/check.lua` runs on any system: nothing may work or wait inside a `FocusLost` or `FocusGained` autocmd, where Neovim drops the next focus event ([why](troubleshooting.md#caveats)). It holds the deferred lazy.nvim update check to that.
 
+### Code navigation
+
+`nvim -l tests/code_navigation/check.lua` runs on any system in about 15 s, without the plugins, on small projects in a throwaway root. A step whose tool is missing prints SKIP.
+
+1. `gd`, `gr` and `K` in assembler and in inline assembly for x86-64, AArch64 and RISC-V, with no index, `tags`, `cscope.out` and `GTAGS`.
+2. One name that stands for several things, by a compile database in the project and by one that clangd's configuration names: macros of two machines, a macro in two branches of `#if`, labels that macros make, a variable assigned more than once, and other files' own static functions, labels and members of the same name. The command holds a gcc option that clang refuses; clangd must survive reading a file again.
+3. The indexes after files were deleted, added and edited: no hit may be in a file that is gone, each must be on the line as it is now, and `gr` must list the files that came since.
+4. clangd with files that change behind it (references, definitions, headers saved or not, symbols, a function that moved to a file clangd does not know), and three programs that define the same names.
+
 ### Configuration fuzz
 
 `nvim -l tests/config_fuzz/run.lua [--seed N] [--steps N]` (300 steps, about a minute) runs on any system where Neovim loads this repository as its configuration:

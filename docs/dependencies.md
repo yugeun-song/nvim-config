@@ -49,7 +49,7 @@ Everything this configuration uses: how much it needs each one, and who installs
 
 | Feature | Programs | Systems |
 |---|---|---|
-| C and C++ navigation | `cscope`, Universal Ctags | all (Windows: cscope registered by path) |
+| C, C++ and assembly navigation beside clangd | `cscope`, Universal Ctags, GNU Global, `rg`, each for what it finds | all (Windows: cscope registered by path) |
 | Code search | `cscope`, `ctags`, GNU Global, `clangd`, `rg` or `fd`, each for its own tool | all |
 | CUDA in clangd | the CUDA toolkit (`CUDA_PATH` or `nvcc`) | all |
 | Visual Studio projects | Visual Studio 2026 or its Build Tools, with the C++ tools (MSBuild, found through `vswhere`); a `clangd` as new as that toolset's C++ library asks for | Windows |
@@ -61,6 +61,7 @@ Everything this configuration uses: how much it needs each one, and who installs
 | Korean input switch and marks | `fcitx5`, `fcitx` or `ibus` | Linux |
 | | `macism`, `im-select` or `issw`; `osascript` | macOS |
 | | Visual Studio's `cl` (builds the helper), else `im-select.exe` | Windows; WSL: `im-select.exe` |
+| WSL connection | WSL with Neovim in the distribution, Visual Studio's `cl` (builds the bridge); Neovide for its GUI mode | Windows |
 | Window raise for `scripts/open-at.lua` | `hyprctl`, `swaymsg`, `niri`, `kdotool` or `xdotool` | Linux desktops |
 | | `osascript` | macOS |
 | | the IME helper, else PowerShell | Windows |
@@ -76,6 +77,7 @@ Everything this configuration uses: how much it needs each one, and who installs
 | Racket | `racket` | all |
 | Ruby | `ruby` (Mason's gems), Bundler (ruby-lsp), `irb` (REPL) | all |
 | Lean | `elan` | all |
+| C# | the .NET SDK 10 or later, which fetches the server | all |
 | Elixir | `elixir` (Expert, ElixirLS) | all |
 | Erlang | `erl` (elp) | all |
 | Java and Kotlin | a JDK (jdtls, kotlin-lsp, detekt, ktlint) | all |
@@ -89,7 +91,8 @@ Everything this configuration uses: how much it needs each one, and who installs
 | `stylua`, `lua-language-server`, `taplo`, `rumdl`, `clang-format` (21 or later) | `scripts/check_repository.lua` (PATH, else Mason's) |
 | `podman` (rootless) | `tests/containers/run.sh` |
 | `script` (util-linux) | `tests/managed_paths/run.sh` |
-| PowerShell and Visual Studio | `tests/windows_ime_helper/run.ps1` |
+| `ctags`, `cscope`, GNU Global, `clangd`, `rg` | `tests/code_navigation/check.lua`, each for its steps (SKIP without) |
+| PowerShell and Visual Studio | `tests/windows_ime_helper/run.ps1`, `tests/windows_wsl_bridge/run.ps1` |
 | Visual Studio 2026; `clangd` | the MSBuild steps and the clangd steps of `tests/msvc_compile_database/check.lua` (SKIP without) |
 
 ## Plugins
@@ -111,12 +114,12 @@ Installed by lazy.nvim. Loads on: the event, filetype, command or key that loads
 | mini.ai | text objects | VeryLazy |
 | mini.pairs | auto pairs | VeryLazy |
 | ts-comments.nvim | comment strings | VeryLazy |
-| gitsigns.nvim | git signs and hunks | VeryLazy |
-| nvim-lspconfig, mason-lspconfig.nvim | language server configurations | VeryLazy |
+| gitsigns.nvim | git signs and hunks | first file; after the first screen when Neovim starts with one |
+| nvim-lspconfig, mason-lspconfig.nvim | language server configurations | first file; after the first screen when Neovim starts with one |
 | mason.nvim | Mason packages | with nvim-lspconfig, `:Mason` |
 | nvim-treesitter | parsers and highlighting | first file, else VeryLazy |
 | nvim-treesitter-textobjects | tree-sitter motions | VeryLazy |
-| nvim-ts-autotag | HTML and JSX tags | first file |
+| nvim-ts-autotag | HTML and JSX tags | first file of a type with tags |
 | nvim-lint | linting | first file |
 | todo-comments.nvim | TODO highlights | first file |
 | persistence.nvim | sessions | first file read |
@@ -125,9 +128,9 @@ Installed by lazy.nvim. Loads on: the event, filetype, command or key that loads
 | nvim-hlslens | search count | first search |
 | mini.icons | icons | first use |
 | mini.files | file explorer | its keys |
-| trouble.nvim | diagnostics lists | its keys, `:Trouble` |
+| trouble.nvim | diagnostics lists, the statusline's symbols | VeryLazy, with lualine |
 | grug-far.nvim | search and replace | its key, `:GrugFar` |
-| cscope_maps.nvim, telescope.nvim, plenary.nvim | cscope, the `<leader>i` and code search picker | `<leader>i` keys, `:Cscope`, code search |
+| cscope_maps.nvim, telescope.nvim, plenary.nvim | cscope, the picker of `<leader>i`, code search and assembly navigation | `<leader>i` keys, `:Cscope`, code search, several hits of `gd` or `gr` in assembler |
 | nvim-dap, nvim-dap-view, nvim-dap-disasm | debugger and its panels | debug keys, `:Dbg*` |
 | nvim-dap-python | Python tests under the debugger | its keys |
 | rustaceanvim | Rust | Rust files |
@@ -180,10 +183,10 @@ Installed by Mason on every system with a build; with none, a program of the sam
 | rubocop | Ruby lint and format (its own server) | Ruby |
 | rdbg | Ruby debugging | Ruby, a C compiler |
 
-Not from Mason: `ruff` (PATH), haskell-language-server (GHCup), alive-lsp (ocicl), and the second clangd for assembler (`clangd_asm`, the same `clangd`).
+Not from Mason: `ruff` (PATH), haskell-language-server (GHCup), alive-lsp (ocicl), the C# server (`dotnet tool exec`), and the second clangd for assembler (`clangd_asm`, the same `clangd`).
 
 ## Parsers
 
-Built by nvim-treesitter with the `tree-sitter` CLI and a C compiler: asm, awk, bash, c, commonlisp, cpp, css, cuda, devicetree, diff, dockerfile, eex, elixir, erlang, git_config, git_rebase, gitattributes, gitcommit, haskell, heex, html, java, javascript, jsdoc, json, julia, kconfig, kotlin, linkerscript, lua, luadoc, luap, make, markdown, markdown_inline, printf, python, query, racket, regex, ruby, rust, toml, tsx, typescript, vim, vimdoc, xml, yaml.
+Built by nvim-treesitter with the `tree-sitter` CLI and a C compiler: asm, awk, bash, c, c_sharp, commonlisp, cpp, css, cuda, devicetree, diff, dockerfile, eex, elixir, erlang, git_config, git_rebase, gitattributes, gitcommit, haskell, heex, html, java, javascript, jsdoc, json, julia, kconfig, kotlin, linkerscript, lua, luadoc, luap, make, markdown, markdown_inline, printf, python, query, racket, regex, ruby, rust, toml, tsx, typescript, vim, vimdoc, xml, yaml.
 
 On Windows, `:TSUpdate` cannot delete a parser DLL a running Neovim has loaded; nvim-treesitter leaves it as `<lang>.so<number>`, and once the number prints as `2.96e+14` it lists the copy as a language (`Parser not available for language "markdown.so2"`). Each start deletes those copies in the background (`lua/plugins/treesitter.lua`); one another Neovim still holds goes at a later start.
