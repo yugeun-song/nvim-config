@@ -130,7 +130,8 @@ function M.setup()
   vim.api.nvim_create_autocmd("FileChangedShellPost", {
     group = group,
     callback = function(args)
-      if vim.bo[args.buf].modified then
+      -- The event also tells of a file that was deleted, whose text only the buffer still has.
+      if vim.bo[args.buf].modified or not vim.uv.fs_stat(args.file) then
         return
       end
 
