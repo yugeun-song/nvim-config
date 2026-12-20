@@ -19,6 +19,7 @@ local M = {}
 
 local uv = vim.uv
 local storage = require("features.util.storage")
+local steps = require("features.util.steps")
 local STATE = storage.path("state", "msvc_compile_databases.json")
 local LOG = storage.path("state", "msvc_compile_database.log")
 
@@ -776,40 +777,6 @@ function M._busy()
   return next(running) ~= nil
 end
 
--- Runs body(await) as a coroutine: await(ask) hands ask a callback and comes back with what it is called with.
--- failed(message) hears of an error in body itself.
-local function in_steps(body, failed)
-  local co
-
-  local function await(ask)
-    local answered, waiting, values, count = false, false, {}, 0
-
-    ask(function(...)
-      values, count, answered = { ... }, select("#", ...), true
-      if waiting then
-        coroutine.resume(co)
-      end
-    end)
-
-    if not answered then
-      waiting = true
-      coroutine.yield()
-    end
-
-    return unpack(values, 1, count)
-  end
-
-  co = coroutine.create(function()
-    local ok, err = xpcall(body, debug.traceback, await)
-
-    if not ok then
-      failed(tostring(err))
-    end
-  end)
-
-  coroutine.resume(co)
-end
-
 -- A database not known to be the one :MsvcCompileDb wrote (another program's since, a link, or one written before
 -- records kept a fingerprint) is left alone: the record goes, so MSBuild no longer runs for it unasked, and that is
 -- said once.
@@ -888,7 +855,7 @@ function M.generate(opts)
     end
   end
 
-  in_steps(function(await)
+  steps.run(function(await)
     msbuild = await(queries.find)
     if not msbuild then
       return finish(vim.log.levels.ERROR, {

@@ -1,15 +1,8 @@
 -- The buffer whose name is a path, compared as a name. vim.fn.bufnr(name) reads it as a file pattern (k[1].cu, k?.cu
 -- and k*.cu all find k1.cu), so a debugger's frame or a language server's URI could pick another buffer.
+local key = require("features.util.compare_paths").key
+
 local M = {}
-
--- File names compare without case where the file system does.
-local FOLD = vim.fn.has("win32") == 1 or vim.fn.has("mac") == 1
-
-local function key(path)
-  local normalized = vim.fs.normalize(path, { expand_env = false })
-
-  return FOLD and normalized:lower() or normalized
-end
 
 ---@param path string an absolute path
 ---@return integer? buf
