@@ -26,6 +26,25 @@ local function remove_replaced_parsers()
   end)
 end
 
+-- nvim-treesitter copies a parser first and writes its revision file after. An installation cut off in between leaves a
+-- parser without one, and from then on every update of all parsers fails on the missing file without a message: the
+-- queries move on with the plugin, the parsers stay old, and highlighting fails. An empty file reads as an outdated
+-- revision, so the update that is starting builds the parser again. nvim-treesitter fires User TSUpdate just before it
+-- compares the revisions.
+local function mark_parsers_without_revision()
+  local config = require("nvim-treesitter.config")
+  local known = require("nvim-treesitter.parsers")
+  local dir = config.get_install_dir("parser-info")
+
+  for _, lang in ipairs(config.get_installed("parsers")) do
+    local file = vim.fs.joinpath(dir, lang .. ".revision")
+
+    if known[lang] and not vim.uv.fs_stat(file) then
+      vim.fn.writefile({}, file)
+    end
+  end
+end
+
 return {
   {
     "nvim-treesitter/nvim-treesitter",
@@ -49,6 +68,13 @@ return {
         "kconfig",
         "kotlin",
         "make",
+      })
+
+      vim.api.nvim_create_autocmd("User", {
+        pattern = "TSUpdate",
+        group = vim.api.nvim_create_augroup("treesitter_missing_revisions", { clear = true }),
+        callback = mark_parsers_without_revision,
+        desc = "Let a parser update repair parsers whose revision file is missing",
       })
 
       if vim.fn.has("win32") == 1 then
