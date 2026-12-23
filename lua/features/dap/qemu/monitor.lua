@@ -69,7 +69,7 @@ function M.active(session)
 
   local cfg = session and session.config or {}
 
-  return require("features.dap.core.sessions.session_profile").is_linux_kernel_config(cfg)
+  return require("features.dap.core.sessions.session_profile").is_kbuildlab_config(cfg)
 end
 
 local function monitor(session, cmd, cb)

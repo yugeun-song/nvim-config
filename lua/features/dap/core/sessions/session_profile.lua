@@ -1,21 +1,26 @@
 -- Session profile, read from dbg_profile or implied by the adapter type. The
--- default is "managed" so an unknown adapter never gets the gdb/kernel UI.
+-- default is "managed" so an unknown adapter never gets the gdb/kbuildlab UI.
 local M = {}
 
--- gdb_kernel is gdb_linux_kernel's name from before it said which kernel, kept for launch.json files of that time.
-local PROFILE_BY_TYPE =
-  { gdb_linux_kernel = "linux_kernel", gdb_kernel = "linux_kernel", gdb = "native", lldb = "lldb" }
+-- gdb_linux_kernel and gdb_kernel are gdb_kbuildlab's older names, kept for launch.json files of that time.
+local PROFILE_BY_TYPE = {
+  gdb_kbuildlab = "kbuildlab",
+  gdb_linux_kernel = "kbuildlab",
+  gdb_kernel = "kbuildlab",
+  gdb = "native",
+  lldb = "lldb",
+}
 
--- Whether a launch configuration is a Linux kernel's (a kbuildlab guest over its gdbstub).
-function M.is_linux_kernel_config(cfg)
-  return PROFILE_BY_TYPE[(cfg or {}).type] == "linux_kernel"
+-- Whether a launch configuration is a kbuildlab guest's (over its gdbstub).
+function M.is_kbuildlab_config(cfg)
+  return PROFILE_BY_TYPE[(cfg or {}).type] == "kbuildlab"
 end
 
--- Whether a launch configuration runs gdb: a program's, or a Linux kernel's.
+-- Whether a launch configuration runs gdb: a program's, or a kbuildlab guest's.
 function M.is_gdb_config(cfg)
   local profile = PROFILE_BY_TYPE[(cfg or {}).type]
 
-  return profile == "native" or profile == "linux_kernel"
+  return profile == "native" or profile == "kbuildlab"
 end
 
 function M.profile_of_config(cfg)
@@ -33,14 +38,14 @@ function M.of(session)
   return M.profile_of_config(session.config or {})
 end
 
-function M.is_linux_kernel(s)
-  return M.of(s) == "linux_kernel"
+function M.is_kbuildlab(s)
+  return M.of(s) == "kbuildlab"
 end
 
 function M.is_gdb(s)
   local p = M.of(s)
 
-  return p == "linux_kernel" or p == "native"
+  return p == "kbuildlab" or p == "native"
 end
 
 function M.is_lldb(s)
@@ -71,7 +76,7 @@ end
 function M.block_unless_gdb(what, session)
   if not M.is_gdb(session) then
     require("features.dap.core.sessions.notifications").info(
-      (what or "This view") .. " needs a gdb session (C/C++ or Linux Kernel)."
+      (what or "This view") .. " needs a gdb session (C/C++ or kbuildlab)."
     )
 
     return true

@@ -209,9 +209,7 @@ function M.start(session)
   M.stop(session)
   local cfg = session and session.config or {}
 
-  if
-    not require("features.dap.core.sessions.session_profile").is_linux_kernel_config(cfg) or vim.fn.has("linux") == 0
-  then
+  if not require("features.dap.core.sessions.session_profile").is_kbuildlab_config(cfg) or vim.fn.has("linux") == 0 then
     return
   end
 

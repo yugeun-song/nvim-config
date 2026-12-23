@@ -1,13 +1,13 @@
 # Debugging
 
-C, C++ and assembly are debugged by GDB itself (`gdb -i dap`), so `~/.gdbinit`, pwndbg and other GDB Python tooling load as usual; LLDB serves where gdb cannot. Specs: `lua/plugins/dap/` (`core.lua`, `linux_kernel.lua`), and each language's own adapter in its file of `lua/plugins/lang/`; code: `lua/features/dap/` (`core/` with its `sessions/` and `panels/`, `qemu/`, `linux_kernel/`).
+C, C++ and assembly are debugged by GDB itself (`gdb -i dap`), so `~/.gdbinit`, pwndbg and other GDB Python tooling load as usual; LLDB serves where gdb cannot. Specs: `lua/plugins/dap/` (`core.lua`, `kbuildlab.lua`), and each language's own adapter in its file of `lua/plugins/lang/`; code: `lua/features/dap/` (`core/` with its `sessions/` and `panels/`, `qemu/`, `kbuildlab.lua`).
 
 ## Adapters
 
 | Language | Adapter | What it brings |
 |---|---|---|
 | C, C++, assembly | `gdb` (`gdb -i dap`) | every panel below, QEMU user mode, gdbtools |
-| Linux kernel | `gdb_linux_kernel` (`gdb -i dap`; `gdb_kernel` is its older name, kept for older `launch.json` files) | the same, plus kernel attach |
+| kbuildlab guest | `gdb_kbuildlab` (`gdb -i dap`; `gdb_linux_kernel` and `gdb_kernel` are its older names, kept for older `launch.json` files) | the same, plus attaching to kbuildlab's guests |
 | C, C++ (macOS, Windows) | `lldb` (`lldb-dap` or `codelldb`) | launch, launch to `main`, attach; Registers, Memory, Disassembly; function and address breakpoints |
 | Python | nvim-dap-python on `debugpy` | its configurations, the test under the cursor |
 | Rust | rustaceanvim on `codelldb` (a server on `127.0.0.1`, as below) | `:RustLsp debuggables` |
@@ -15,23 +15,23 @@ C, C++ and assembly are debugged by GDB itself (`gdb -i dap`), so `~/.gdbinit`, 
 | Elixir | ElixirLS's `mix_task` | `mix test`, `mix run` |
 | Ruby | `rdbg` (`rdbg --open` on a Unix socket in Neovim's private temp folder); none on Windows, where Neovim reaches only named pipes and rdbg's TCP has no authentication | this file; stopped at its first line; with arguments |
 
-`.vscode/launch.json` is read for every language. The rest of this page is about the `gdb` and `gdb_linux_kernel` sessions; an `lldb` session gets the Registers, Memory and Disassembly panels and the function and address breakpoints, and the others plain nvim-dap-view.
+`.vscode/launch.json` is read for every language. The rest of this page is about the `gdb` and `gdb_kbuildlab` sessions; an `lldb` session gets the Registers, Memory and Disassembly panels and the function and address breakpoints, and the others plain nvim-dap-view.
 
 ## Choosing gdb and LLDB
 
-- **gdb** for a target: `vim.g.dbg_gdb` (a name or path, or a table by architecture), else the first `<triple>-gdb`, `gdb-multiarch` or host `gdb` that runs DAP (gdb 14 or later with Python) and knows the architecture. One run of each candidate tells; a broken one is skipped with a notice. With none, the session does not start and names the package to install. On Windows MSYS2's gdb is not on PATH: register it by path (`<leader>uX` lists it from the installed programs); `C:\msys64` is not searched, since any user may create it where MSYS2 is not installed. Kernel sessions run kbuildlab's gdb.
+- **gdb** for a target: `vim.g.dbg_gdb` (a name or path, or a table by architecture), else the first `<triple>-gdb`, `gdb-multiarch` or host `gdb` that runs DAP (gdb 14 or later with Python) and knows the architecture. One run of each candidate tells; a broken one is skipped with a notice. With none, the session does not start and names the package to install. On Windows MSYS2's gdb is not on PATH: register it by path (`<leader>uX` lists it from the installed programs); `C:\msys64` is not searched, since any user may create it where MSYS2 is not installed. kbuildlab sessions run kbuildlab's gdb.
 - **LLDB**: `vim.g.dbg_lldb`, else Xcode's `lldb-dap`, Mason's `codelldb`, an `lldb-dap` on PATH, or Homebrew's llvm. Offered on macOS and Windows; setting `vim.g.dbg_lldb` offers it anywhere.
 - **kbuildlab**: `vim.g.dbg_kbuildlab` or `$KBUILDLAB`, else the one on PATH, else the checkout its installer recorded. **gdbtools**: `$GDBTOOLS_PATH`, else the checkout its `setup.sh` recorded; sourced into each gdb when installed. A stale pointer is reported once; gdb starts without it.
 
 ## Programs
 
-Launch, launch to `main`, attach by PID, *Run on QEMU user* and *Attach to a QEMU user gdbstub* (Linux: `qemu-<arch> -g` on a private Unix socket with the toolchain's sysroot, stopped at `_start`; x86_64, aarch64, riscv64, arm). Its output goes to the debug console; stdin is at end of file. On Linux gdb is not attached to a localhost gdbstub port that another user's process listens on, a kernel guest's too: gdb reads and writes this user's files when a remote stub asks it to. root's is allowed (`sudo qemu-system-x86_64 -s`), since root may change those files anyway. The executable and shell-quoted arguments are remembered: `<leader>dc` with no session replays the last run, `<leader>dn` asks again.
+Launch, launch to `main`, attach by PID, *Run on QEMU user* and *Attach to a QEMU user gdbstub* (Linux: `qemu-<arch> -g` on a private Unix socket with the toolchain's sysroot, stopped at `_start`; x86_64, aarch64, riscv64, arm). Its output goes to the debug console; stdin is at end of file. On Linux gdb is not attached to a localhost gdbstub port that another user's process listens on, a kbuildlab guest's too: gdb reads and writes this user's files when a remote stub asks it to. root's is allowed (`sudo qemu-system-x86_64 -s`), since root may change those files anyway. The executable and shell-quoted arguments are remembered: `<leader>dc` with no session replays the last run, `<leader>dn` asks again.
 
-## Linux kernels
+## kbuildlab guests
 
-- `<leader>dq` lists the guests from `kbuildlab attach --list --json` (tree, boot mode, KASLR, whether a debugger holds the stub; a busy stub is refused); a guest kbuildlab did not start is attached by picking its registered tree and port. It then asks: attach where the kernel is, or early boot (`:DbgLinuxKernelEarly` skips the question), which runs `kearly on` and `kearly bootbreak arm` and continues to the first `head.S` instruction.
+- `<leader>dq` lists the guests from `kbuildlab attach --list --json` (tree name, architecture, boot mode, KASLR, whether a debugger holds the stub; a busy stub is refused); a guest kbuildlab did not start is attached by picking its registered tree and port. It then asks: attach where the kernel is, or early boot (`:DbgKbuildlabEarly` skips the question), which runs `kearly on` and `kearly bootbreak arm` and continues to the first `head.S` instruction.
 - Each start asks `kbuildlab attach TREE --port N --json` for the gdb, its `-iex` lines, gdbtools, the vmlinux, the target and QEMU's pid, so a replayed configuration follows a guest restarted in another boot mode. A vanished QEMU or a lost connection is announced, and the panels stay.
-- **Guarded reads.** A read outside guest RAM can take QEMU down, so under `:DbgSafeMem auto` a kernel session checks the address with `monitor gva2gpa` and `gpa2hva` on every core, reads physical-only RAM through `monitor xp`, and refuses a device region or hole. `o` in the hex view reads anyway; `on` and `off` guard every session or none.
+- **Guarded reads.** A read outside guest RAM can take QEMU down, so under `:DbgSafeMem auto` a kbuildlab session checks the address with `monitor gva2gpa` and `gpa2hva` on every core, reads physical-only RAM through `monitor xp`, and refuses a device region or hole. `o` in the hex view reads anyway; `on` and `off` guard every session or none.
 
 ## Session behaviour
 
@@ -67,13 +67,13 @@ The **gdb console** is GDB's own interpreter with ANSI colours. `c`, `n`, `s`, `
 
 | Command | Does |
 |---|---|
-| `:DbgLinuxKernel` | Pick a kbuildlab guest and attach; asks where |
-| `:DbgLinuxKernelEarly` | The same, armed for early boot (`GDBTOOLS_AUTO=1`) |
+| `:DbgKbuildlab` | Pick a kbuildlab guest and attach; asks where |
+| `:DbgKbuildlabEarly` | The same, armed for early boot (`GDBTOOLS_AUTO=1`) |
 | `:DbgTargets` | The guests kbuildlab sees on this machine |
 | `:DbgMemory [expr\|file]` | Open the hex view; a file is named by a path (`./main`, `~/x`, `%`), anything else is an expression |
 | `:DbgRegisters`, `:DbgMappings` | Open the register or memory-map panel |
 | `:DbgControlFlow` | The control-flow graph in the source window; again to go back |
-| `:DbgSafeMem on\|off\|auto` | Guard memory reads against QEMU device regions (`auto`: kernel sessions) |
+| `:DbgSafeMem on\|off\|auto` | Guard memory reads against QEMU device regions (`auto`: kbuildlab sessions) |
 | `:DbgLayout auto\|wide\|compact` | Switch the window layout |
 | `:DbgLayoutReset` | Rebuild the debugger windows, leaving the session and breakpoints alone |
 | `:DbgBreak [name\|0xADDR]` | Toggle a breakpoint on a function or address, no line table needed |
@@ -92,7 +92,7 @@ Keys: [keymaps](../keymaps.md#debugging).
 | C, C++, assembly | `gdb` 14 or later with Python |
 | LLDB sessions | `lldb-dap` (Xcode 16 tools) or Mason's `codelldb` |
 | Foreign architectures | a gdb for the target; `qemu-<arch>` (or `qemu-<arch>-static`); a sysroot in `/usr/<triple>` or `/usr/<triple>/sys-root` for dynamic programs |
-| Linux kernels | [kbuildlab](https://github.com/yugeun-song/kbuildlab); without it kernel debugging is off |
+| kbuildlab guests | [kbuildlab](https://github.com/yugeun-song/kbuildlab) |
 | Early-boot symbols, `cfgjson`, `addr2sym` | [gdbtools](https://github.com/yugeun-song/gdbtools) (optional) |
 | Python, Rust, JS/TS, Elixir, Ruby | `debugpy`, `codelldb`, `js-debug-adapter`, `elixir-ls`, `rdbg` (Mason) |
 
@@ -102,4 +102,4 @@ Keys: [keymaps](../keymaps.md#debugging).
 |---|---|---|---|
 | gdb sessions | yes | not on Apple silicon | yes, with MSYS2's gdb |
 | LLDB sessions | with `vim.g.dbg_lldb` | yes | yes, for MSVC builds whose PDB gdb cannot read |
-| QEMU user mode, Linux kernels | yes | no: their keys and commands say it is Linux only | no: the same |
+| QEMU user mode, kbuildlab guests | yes | no: their keys and commands say it is Linux only | no: the same |

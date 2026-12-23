@@ -57,7 +57,7 @@ Everything this configuration uses: how much it needs each one, and who installs
 | | `lldb-dap` (Xcode 16 tools), else Mason's `codelldb` | macOS, Windows |
 | JavaScript in a browser under the debugger | Chrome or Edge (`pwa-chrome`, `pwa-msedge`) | all |
 | Foreign architectures | `qemu-<arch>` and a gdb for the target (`<triple>-gdb` or `gdb-multiarch`) | Linux |
-| Linux kernels | [kbuildlab](https://github.com/yugeun-song/kbuildlab); [gdbtools](https://github.com/yugeun-song/gdbtools) optional | Linux |
+| kbuildlab guests | [kbuildlab](https://github.com/yugeun-song/kbuildlab); [gdbtools](https://github.com/yugeun-song/gdbtools) optional | Linux |
 | Korean input switch and marks | `fcitx5`, `fcitx` or `ibus` | Linux |
 | | `macism`, `im-select` or `issw`; `osascript` | macOS |
 | | Visual Studio's `cl` (builds the helper), else `im-select.exe` | Windows; WSL: `im-select.exe` |

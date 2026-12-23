@@ -29,7 +29,7 @@ nvim-config/
 │   │   │                        elixir, rust, typescript, csharp, markdown
 │   │   ├── lsp/                 servers only for buffers with a file, attach rules, line diagnostics, the
 │   │   │                        remaining Mason packages
-│   │   ├── dap/                 core (nvim-dap, gdb, LLDB, panels), linux_kernel
+│   │   ├── dap/                 core (nvim-dap, gdb, LLDB, panels), kbuildlab
 │   │   └── util/                managed paths, tool paths, feature status, Discord Rich Presence, cmd.exe
 │   │                            arguments on Windows, host-to-WSL bridge on Windows
 │   └── features/                the configuration's own code, in the same categories and under the same names
@@ -62,7 +62,7 @@ The categories are LazyVim's own (its `lazyvim/plugins` and `extras` use the sam
 | `editor` | options, motions, explorer, pickers, formatting, linting, reload, Open Folder, opening from other programs, Korean input, key cheat sheet | [editor](features/editor.md) |
 | `lang` | C, C++, assembly, CUDA, MSVC, Lisp, Racket, Ruby, Haskell, Lean, Python, Elixir, Rust, TypeScript, C#, Markdown | [languages](features/lang.md) |
 | `lsp` | attach rules, line diagnostics, Mason packages | [language servers](features/lsp.md) |
-| `dap` | nvim-dap, gdb, LLDB, QEMU, Linux kernels, panels | [debugging](features/dap.md) |
+| `dap` | nvim-dap, gdb, LLDB, QEMU, kbuildlab guests, panels | [debugging](features/dap.md) |
 | `util` | where everything is kept, tool paths, `:FeatureStatus`, Discord Rich Presence, the Windows platform code | [utilities](features/util.md) |
 
 `lua/features/util/feature_status.lua` is shared by every `health.lua`: it answers each feature as available, not supported here, or blocked ([troubleshooting](troubleshooting.md#feature-status)).

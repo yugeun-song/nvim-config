@@ -263,7 +263,7 @@ local function on_disconnect(session)
 end
 
 function M.setup(dap)
-  -- gdb/kernel sessions only; a managed adapter keeps nvim-dap's own reporting.
+  -- gdb/kbuildlab sessions only; a managed adapter keeps nvim-dap's own reporting.
   local function gated(fn)
     return function(session, ...)
       if not require("features.dap.core.sessions.session_profile").is_gdb(session) then

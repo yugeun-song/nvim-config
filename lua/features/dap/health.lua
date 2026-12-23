@@ -32,10 +32,10 @@ local function native()
   return discovery
 end
 
-local function qemu_and_linux_kernel(discovery)
+local function qemu_and_kbuildlab(discovery)
   if not status.LINUX then
     status.unsupported(unpack(discovery.LINUX_ONLY.qemu_user))
-    status.unsupported(unpack(discovery.LINUX_ONLY.linux_kernel))
+    status.unsupported(unpack(discovery.LINUX_ONLY.kbuildlab))
 
     return
   end
@@ -77,9 +77,9 @@ local function qemu_and_linux_kernel(discovery)
   local kbuildlab, kbuildlab_problem = discovery.kbuildlab()
 
   if kbuildlab then
-    status.available("Linux kernels (kbuildlab)", kbuildlab)
+    status.available("kbuildlab guests", kbuildlab)
   else
-    status.blocked("Linux kernels (kbuildlab)", kbuildlab_problem or "kbuildlab not found", {
+    status.blocked("kbuildlab guests", kbuildlab_problem or "kbuildlab not found", {
       "https://github.com/yugeun-song/kbuildlab",
     })
   end
@@ -137,7 +137,7 @@ end
 
 function M.check()
   vim.health.start("Debugging")
-  qemu_and_linux_kernel(native())
+  qemu_and_kbuildlab(native())
   vim.health.start("Debug adapters")
   adapters()
 end

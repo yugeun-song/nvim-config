@@ -1,4 +1,4 @@
--- gdb exits by itself after answering disconnect; close waits for it, since nvim-dap's SIGINT left kernel gdbs hung.
+-- gdb exits by itself after answering disconnect; close waits for it, since nvim-dap's SIGINT left kbuildlab guests' gdbs hung.
 -- A request sent while gdb starts the target can hang it, so requests wait for the launch or attach answer.
 local M = {}
 

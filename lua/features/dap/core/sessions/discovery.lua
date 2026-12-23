@@ -605,7 +605,7 @@ end
 -- Linux-only features, as the health check names them.
 M.LINUX_ONLY = {
   qemu_user = { "Foreign-architecture programs (QEMU user mode)", "QEMU user mode runs on Linux only" },
-  linux_kernel = { "Linux kernels (kbuildlab)", "kbuildlab runs on Linux only" },
+  kbuildlab = { "kbuildlab guests", "kbuildlab runs on Linux only" },
 }
 
 -- The "not supported" message for a LINUX_ONLY key; nil on Linux.
@@ -655,7 +655,7 @@ end
 -- vim.g.dbg_kbuildlab or $KBUILDLAB, else the one on $PATH, else the checkout its installer recorded: a
 -- graphical launcher may not put ~/.local/bin on PATH.
 function M.kbuildlab()
-  local unsupported = M.unsupported_here("linux_kernel")
+  local unsupported = M.unsupported_here("kbuildlab")
 
   if unsupported then
     return nil, unsupported
@@ -687,7 +687,7 @@ function M.kbuildlab()
       or (
         "kbuildlab is not installed (not on PATH, no "
         .. config_home()
-        .. "/kbuildlab/root); kernel debugging needs it"
+        .. "/kbuildlab/root); debugging its guests needs it"
       )
 end
 

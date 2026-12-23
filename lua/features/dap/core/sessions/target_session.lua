@@ -331,7 +331,7 @@ function M.render()
     row("kernel root", cfg.kernel_root)
   end
 
-  if require("features.dap.core.sessions.session_profile").is_linux_kernel_config(cfg) then
+  if require("features.dap.core.sessions.session_profile").is_kbuildlab_config(cfg) then
     row("early boot", cfg.kgdb_auto and "GDBTOOLS_AUTO=1, kearly armed" or "inert, commands registered only")
   end
 

@@ -5,7 +5,7 @@ A [LazyVim](https://www.lazyvim.org/)-based Neovim configuration for Linux kerne
 ## Highlights
 
 - **C and the kernel**: clangd, cscope and `tags` tuned for big trees, their answers held to the files as they are when another program edits, moves or deletes them, and to the program you are in when others define the same names; indentation from `.editorconfig` or `.clang-format`, else a built-in C coding style with clangd warnings; no autoformat; every `#if` branch on request; assembly, linker scripts and device trees highlighted, with definitions, references and hover in assembler and inline assembly; CUDA and Visual Studio projects in clangd. [Languages](docs/features/lang.md)
-- **Debugger on `gdb -i dap`** for programs, QEMU user mode and Linux kernels behind a QEMU gdbstub, with registers, memory, disassembly and control-flow panels; LLDB on macOS and Windows; Python, Rust, JS/TS and Elixir through their own adapters. [Debugging](docs/features/dap.md)
+- **Debugger on `gdb -i dap`** for programs, QEMU user mode and the kernels [kbuildlab](https://github.com/yugeun-song/kbuildlab) boots in QEMU, with registers, memory, disassembly and control-flow panels; LLDB on macOS and Windows; Python, Rust, JS/TS and Elixir through their own adapters. [Debugging](docs/features/dap.md)
 - **Code search** by a typed pattern: `<leader>i/` picks clangd, cscope, ctags, gtags or ripgrep, whichever the buffer supports. [Code search](docs/features/editor.md#code-search)
 - **Attach rules** turn a language server off per file or directory. [Language servers](docs/features/lsp.md#attach-rules)
 - **Korean input**: English on leaving Insert mode, `한`/`EN` and Caps Lock in the statusline, a Dubeolsik `langmap`. [Korean input](docs/features/editor.md#korean-input)
@@ -19,8 +19,8 @@ A [LazyVim](https://www.lazyvim.org/)-based Neovim configuration for Linux kerne
 |---|---|
 | Arch Linux (x86_64, Hyprland, kitty or Neovide, fcitx5) | Full: the system it is built on |
 | Debian, Ubuntu, Fedora, openSUSE and other Linux | Full; package names and gdb versions differ |
-| macOS | Partly: C and C++ debug through LLDB; no QEMU user mode or kernel debugging |
-| Windows (x86_64) | Partly: no man page highlighting, QEMU user mode or kernel debugging |
+| macOS | Partly: C and C++ debug through LLDB; no QEMU user mode or kbuildlab debugging |
+| Windows (x86_64) | Partly: no man page highlighting, QEMU user mode or kbuildlab debugging |
 | WSL | As Linux; host Windows Neovim/Neovide connects via `:Wsl` (`<leader>fw`) with the IME bridged to the host UI |
 | Neovim 0.11 or older | Unsupported |
 

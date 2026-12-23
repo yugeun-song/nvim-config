@@ -62,7 +62,7 @@ A Mason package with no build for the machine is reported as not supported; the 
 - Neovim: `brew install neovim`.
 - IME: `macism`, `im-select` or `issw`; Caps Lock and the window raise go through `osascript`.
 - C and C++ debug through LLDB: `xcode-select --install` brings `lldb-dap` (Xcode 16 tools), or `:MasonInstall codelldb`. gdb cannot debug programs on Apple silicon; on Intel, `brew install gdb` and codesign it.
-- QEMU user mode and Linux kernels are Linux only.
+- QEMU user mode and kbuildlab guests are Linux only.
 
 ## Windows
 
@@ -73,7 +73,7 @@ A Mason package with no build for the machine is reported as not supported; the 
 - gdb: MSYS2's `pacman -S mingw-w64-ucrt-x86_64-gdb` (`mingw-w64-ucrt-x86_64-gdb-multiarch` for foreign targets), registered by path with `<leader>uX` when not on PATH.
 - cscope has no native build: register one by path with `<leader>uX`, such as MSYS2's ([external programs](features/util.md#programs-registered-by-path)).
 - GHCup installs to `C:\ghcup\bin`, which joins PATH with the first Haskell buffer.
-- Not available: `:Man` highlighting, QEMU user mode, Linux kernels.
+- Not available: `:Man` highlighting, QEMU user mode, kbuildlab guests.
 - `nvim.exe` started outside a terminal opens in the console host with its own font: make Windows Terminal the default terminal application (Settings > System > For developers). `"font": { "size": 11, "cellWidth": "0.9ch" }` matches kitty's cells. Windows Terminal binds Ctrl+C and Ctrl+V to copy and paste; bind those actions to Ctrl+Shift+C and Ctrl+Shift+V, as kitty does, so `<C-v>` and `<C-c>` reach Neovim.
 - For startup and TUI responsiveness tuning (Defender exclusions with full paths, keyboard repeat, terminal settings and Neovide), see [Windows performance](windows-performance.md).
 

@@ -8,34 +8,76 @@ local function short(path)
   return path and vim.fn.fnamemodify(path, ":~") or "-"
 end
 
+-- The guests of a `kbuildlab attach --list --json` answer; anything that is no row of it is not a guest.
+local function read_guests(rows)
+  local guests = {}
+
+  for _, c in ipairs(type(rows) == "table" and rows or {}) do
+    if type(c) == "table" then
+      local pid = tonumber(c.pid)
+
+      c.pid = pid and math.floor(pid) or 0
+      c.busy = type(c.dbg) == "string" and c.dbg:match("^attached") ~= nil
+      guests[#guests + 1] = c
+    end
+  end
+
+  return guests
+end
+
+-- A guest names its tree by ID only: the name and architecture come from the list of trees.
+local function add_tree_names(guests, trees)
+  local by_id = {}
+
+  for _, tree in ipairs(type(trees) == "table" and trees or {}) do
+    by_id[tree.id] = tree
+  end
+
+  for _, guest in ipairs(guests) do
+    local tree = by_id[guest.id] or {}
+
+    guest.name = tree.name
+    guest.arch = tree.arch
+  end
+end
+
 -- Live guests, as kbuildlab sees them: kbuildlab started them, records their
 -- tree and boot, and owns every rule about them.  cb(list) or cb(nil, why).
+-- Both lists are asked for at once, so the names cost no extra wait.
 function M.candidates(cb)
-  D.kbuildlab_json({ "attach", "--list", "--json" }, nil, function(rows, why)
-    if not rows then
+  local waiting = 2
+  local guests, why, trees
+
+  local function finish()
+    waiting = waiting - 1
+    if waiting > 0 then
+      return
+    end
+
+    if not guests then
       return cb(nil, why)
     end
 
-    -- Rows as kbuildlab describes them; anything else is not a guest.
-    local guests = {}
-
-    for _, c in ipairs(type(rows) == "table" and rows or {}) do
-      if type(c) == "table" then
-        local pid = tonumber(c.pid)
-
-        c.pid = pid and math.floor(pid) or 0
-        c.busy = type(c.dbg) == "string" and c.dbg:match("^attached") ~= nil
-        guests[#guests + 1] = c
-      end
-    end
-
+    add_tree_names(guests, trees)
     cb(guests)
+  end
+
+  D.kbuildlab_json({ "attach", "--list", "--json" }, nil, function(rows, problem)
+    guests = rows and read_guests(rows)
+    why = problem
+    finish()
+  end)
+
+  D.kbuildlab_json({ "trees", "--json" }, nil, function(list)
+    trees = list
+    finish()
   end)
 end
 
 function M.describe(c)
-  return ("%s  %s  pid %d  %s  %s  KASLR %s%s"):format(
-    ui.pad(c.label or "?", 16),
+  return ("%s  %s  %s  pid %d  %s  %s  KASLR %s%s"):format(
+    ui.pad(c.name or c.label or "?", 18),
+    ui.pad(c.arch or "?", 8),
     ui.pad(c.target or "?", 18),
     c.pid or 0,
     c.frozen and "frozen (-S)" or "running",
@@ -63,6 +105,8 @@ function M.report(cb)
     for i, c in ipairs(cands or {}) do
       lines[#lines + 1] = ("[%d] %s  %s  pid %d"):format(i, c.label or "?", c.qbin or "qemu", c.pid or 0)
       local rows = {
+        { "name", c.name },
+        { "arch", c.arch },
         { "target", c.target },
         { "tree", short(c.tree) },
         { "state", c.frozen and "frozen at the reset vector (-S)" or "already running" },
@@ -93,8 +137,8 @@ end
 -- follows a guest restarted in another boot mode.
 local function build(c)
   return {
-    name = ("kernel %s @ %s"):format(c.label or "?", c.target or tostring(c.port)),
-    type = "gdb_linux_kernel",
+    name = ("kbuildlab %s @ %s"):format(c.name or c.label or "?", c.target or tostring(c.port)),
+    type = "gdb_kbuildlab",
     request = "attach",
     target = c.target,
     kbl = { tree = (c.id ~= nil and c.id ~= "") and c.id or c.tree, port = c.port },
@@ -118,7 +162,7 @@ function M.manual(cb, port)
       prompt = "Which tree does the guest run?",
       format_item = function(t)
         return ("%s  %s  %s  %s"):format(
-          ui.pad(t.label or "?", 16),
+          ui.pad(t.name or t.label or "?", 18),
           ui.pad(t.arch or "?", 8),
           ui.pad(t.release or t.version or "", 16),
           short(t.src)
@@ -135,7 +179,7 @@ function M.manual(cb, port)
           return
         end
 
-        cb(build({ label = t.label, id = t.id, tree = t.id, port = p, target = "localhost:" .. p }))
+        cb(build({ name = t.name, label = t.label, id = t.id, tree = t.id, port = p, target = "localhost:" .. p }))
       end)
     end)
   end)
@@ -276,7 +320,7 @@ end
 -- waits for the first stop, the attach's.
 function M.after_attach(session)
   local dap = require("dap")
-  local key = "dbg_kernel_" .. tostring(session.id)
+  local key = "dbg_kbuildlab_" .. tostring(session.id)
 
   local function forget()
     dap.listeners.after.event_stopped[key] = nil
@@ -377,7 +421,7 @@ function M.start(opts)
     items[#items + 1] = "manual"
 
     vim.ui.select(items, {
-      prompt = "Kernel debug target",
+      prompt = "kbuildlab guest to debug",
       format_item = function(item)
         if item == "manual" then
           return "a guest kbuildlab did not start: name its tree and port"
