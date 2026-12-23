@@ -19,6 +19,8 @@ M.groups = {
   DbgStopLine = { link = "Visual", force = true },
   DbgStopSign = { link = "DiagnosticOk", force = true },
   DbgInlineValue = { link = "NvimDapViewVirtualText", force = false },
+  -- nvim-dap-view links it to NonText, too faint for values that are meant to be read.
+  NvimDapViewVirtualText = { link = "LspInlayHint", force = true },
 }
 
 -- Background only, so syntax colours on the line survive.

@@ -1,5 +1,41 @@
 -- nvim-dap and this configuration's debugger: when it loads (the keys below) and with what. The setup itself is
 -- lua/features/dap/core/init.lua, loaded with nvim-dap.
+local function toggle_breakpoint()
+  local dap = require("dap")
+
+  if require("features.dap.core.sessions.session_profile").has_panels() then
+    local ok, reason = require("features.dap.core.sessions.target_capabilities").supports("line_breakpoints")
+
+    if not ok then
+      require("features.dap.core.sessions.notifications").warn(reason .. " (<leader>dF)")
+
+      return
+    end
+  end
+
+  dap.toggle_breakpoint()
+end
+
+local function continue()
+  require("features.dap.core.sessions.target_session").cont()
+end
+
+local function step_into()
+  require("features.dap.core.sessions.target_session").step("into")
+end
+
+local function step_over()
+  require("features.dap.core.sessions.target_session").step("over")
+end
+
+local function step_out()
+  require("features.dap.core.sessions.target_session").step("out")
+end
+
+local function stop()
+  require("features.dap.core.sessions.target_session").stop()
+end
+
 return {
   {
     "mason-org/mason.nvim",
@@ -64,21 +100,7 @@ return {
     keys = {
       {
         "<leader>db",
-        function()
-          local dap = require("dap")
-
-          if require("features.dap.core.sessions.session_profile").has_panels() then
-            local ok, reason = require("features.dap.core.sessions.target_capabilities").supports("line_breakpoints")
-
-            if not ok then
-              require("features.dap.core.sessions.notifications").warn(reason .. " (<leader>dF)")
-
-              return
-            end
-          end
-
-          dap.toggle_breakpoint()
-        end,
+        toggle_breakpoint,
         desc = "Debug: toggle breakpoint",
       },
       {
@@ -108,9 +130,7 @@ return {
       },
       {
         "<leader>dc",
-        function()
-          require("features.dap.core.sessions.target_session").cont()
-        end,
+        continue,
         desc = "Debug: run / continue (replays the last configuration)",
       },
       {
@@ -169,23 +189,17 @@ return {
       },
       {
         "<leader>di",
-        function()
-          require("features.dap.core.sessions.target_session").step("into")
-        end,
+        step_into,
         desc = "Debug: step into",
       },
       {
         "<leader>do",
-        function()
-          require("features.dap.core.sessions.target_session").step("over")
-        end,
+        step_over,
         desc = "Debug: step over (next)",
       },
       {
         "<leader>dO",
-        function()
-          require("features.dap.core.sessions.target_session").step("out")
-        end,
+        step_out,
         desc = "Debug: step out (finish)",
       },
       {
@@ -218,9 +232,7 @@ return {
       },
       {
         "<leader>dt",
-        function()
-          require("features.dap.core.sessions.target_session").stop()
-        end,
+        stop,
         desc = "Debug: stop (detach when attached)",
       },
       {
@@ -312,6 +324,13 @@ return {
         end,
         desc = "Debug: disassembly",
       },
+      -- The function keys of VS Code and Visual Studio, beside the <leader>d keys.
+      { "<F5>", continue, desc = "Debug: run / continue" },
+      { "<S-F5>", stop, desc = "Debug: stop (detach when attached)" },
+      { "<F9>", toggle_breakpoint, desc = "Debug: toggle breakpoint" },
+      { "<F10>", step_over, desc = "Debug: step over" },
+      { "<F11>", step_into, desc = "Debug: step into" },
+      { "<S-F11>", step_out, desc = "Debug: step out" },
     },
     config = function()
       require("features.dap.core").setup()

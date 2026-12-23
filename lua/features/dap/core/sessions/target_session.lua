@@ -390,6 +390,11 @@ function M.probe(force)
   end
 
   if force or fixed.session ~= session then
+    -- Until this session answers, the panel shows no other session's answers.
+    if fixed.session ~= session then
+      probes, caps_cache = {}, nil
+    end
+
     fixed = { session = session, out = {} }
   end
 

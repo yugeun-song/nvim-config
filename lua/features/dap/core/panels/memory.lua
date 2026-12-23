@@ -8,6 +8,8 @@ local M = {}
 
 local MAX_BYTES = 8192
 local ANNOTATE_LIMIT = 128
+-- The smallest page of the supported architectures: memory is mapped or not in units of it.
+local PAGE_BYTES = 4096
 local annotate_capped = false
 
 local state = {
@@ -253,6 +255,11 @@ local function render_rows(base, bytes, is_file)
     i = i + per
   end
 
+  if not is_file and #bytes < window_bytes() then
+    lines[#lines + 1] = "  " .. hexadd(base, #bytes) .. "  not readable"
+    hls[#hls + 1] = { #lines - 1, 0, #lines[#lines], "DbgAscii" }
+  end
+
   if #state.targets > 0 then
     lines[#lines + 1] = ""
     local pin = ui.banner("PINNED", panel.width(M.buffer(), 100), "s switch  p pin  x unpin")
@@ -362,7 +369,24 @@ local function is_current(generation)
   return generation == read_generation
 end
 
-local function do_read(addr, generation)
+-- The longest read from `addr` that is shorter than `count` and ends at a page boundary; nil when there is none.
+local function shorter_read(addr, count)
+  local digits = addr:match("^0[xX](%x+)$")
+
+  if not digits then
+    return nil
+  end
+
+  -- The low digits are enough, and a kernel address does not fit a Lua number.
+  local offset = tonumber(digits:sub(-8), 16) % PAGE_BYTES
+  local shorter = math.floor((offset + count - 1) / PAGE_BYTES) * PAGE_BYTES - offset
+
+  return shorter > 0 and shorter or nil
+end
+
+-- gdb refuses a whole read when one page of it is not mapped, such as the guard page after a kernel stack. `limit`
+-- is the length left to try after such a refusal.
+local function do_read(addr, generation, limit)
   local session, why = panel.stopped_session()
 
   if not session then
@@ -371,7 +395,7 @@ local function do_read(addr, generation)
     return
   end
 
-  local count = window_bytes()
+  local count = limit or window_bytes()
 
   session:request("readMemory", { memoryReference = addr, count = count }, function(err, res)
     vim.schedule(function()
@@ -380,6 +404,14 @@ local function do_read(addr, generation)
       end
 
       if err or not res or not res.data then
+        local shorter = shorter_read(addr, count)
+
+        if shorter then
+          do_read(addr, generation, shorter)
+
+          return
+        end
+
         fail(
           "failed",
           "Could not read memory at "

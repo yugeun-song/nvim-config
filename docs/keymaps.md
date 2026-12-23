@@ -67,6 +67,9 @@ Details: [language servers](features/lsp.md#attach-rules).
 | `<leader>dC` | Run to the cursor; in the disassembly, to the address under it |
 | `<leader>di` / `<leader>do` / `<leader>dO` | Step into / over / out; by instruction without a line table |
 | `<leader>dj` / `<leader>dk` | Down / up the call stack |
+| `<F5>` / `<S-F5>` | Run or continue / stop, as `<leader>dc` and `<leader>dt` |
+| `<F9>` | Toggle a breakpoint, as `<leader>db` |
+| `<F10>` / `<F11>` / `<S-F11>` | Step over / into / out, as `<leader>do`, `<leader>di` and `<leader>dO` |
 | `<leader>dP` | Pause |
 | `<leader>dt` | Stop: detach when attached, terminate a launched process |
 | `<leader>dT` | Terminate for real (kills a QEMU guest) |

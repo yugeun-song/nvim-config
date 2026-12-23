@@ -44,7 +44,7 @@ Launch, launch to `main`, attach by PID, *Run on QEMU user* and *Attach to a QEM
 
 ## Panels
 
-nvim-dap-view tabs, switched by the letter in their label: Scopes, Locals+Globals (frame and file variables, `static` included, optimised-out ones tagged `opt`), Watches, Registers (`<symbol+offset>`, change marks), Memory (hex view of an expression, a physical address or a file, 8 KiB per window), Mappings (pwndbg's `vmmap`), Control flow (gdbtools' `cfgjson`), Disassembly (pc highlight, a connector to a taken branch), Call stack, Breakpoints, Target, the gdb console and Output.
+nvim-dap-view tabs, switched by the letter in their label: Scopes, Locals+Globals (frame and file variables, `static` included, optimised-out ones tagged `opt`), Watches, Registers (`<symbol+offset>`, change marks), Memory (hex view of an expression, a physical address or a file, 8 KiB per window), Mappings (pwndbg's `vmmap`; for an x86_64 kbuildlab guest QEMU's `monitor info mem`, and for an arm64 one a pointer to `mmview`, since `vmmap` blocks gdb there), Control flow (gdbtools' `cfgjson`), Disassembly (pc highlight, a connector to a taken branch), Call stack, Breakpoints, Target, the gdb console and Output.
 
 A stop refreshes only the panels on screen; a hidden one catches up when shown. Target asks fixed facts (architecture, endianness, checksec) once per session. While Locals+Globals is on screen, its values also show at the end of the lines that use them (`:DbgInline off`).
 
