@@ -29,6 +29,36 @@ end
 
 vim.opt.rtp:prepend(lazypath)
 
+-- BUG: lazy.nvim 11.17.5 stops with an error at a plugin's pkg.json whose "dependencies" is a list, the format Neovim
+-- 0.13 documents (:help vim.pack). It knows only an older draft, keyed by URL. A start without lazy.nvim's package
+-- cache, as on a new machine, then fails. An update checks the plugins out but skips their build steps without a
+-- message, so the tree-sitter parsers fall behind their queries. Such a file is skipped here, as if the plugin had none.
+-- TODO: remove this block once the installed lazy.nvim reads the list (https://github.com/folke/lazy.nvim/pull/2203).
+-- That lazy.nvim works with the block too: its reader runs first, and what it returns is used as it is.
+local KNOWN_PKG_JSON_ERROR = "attempt to index local 'url' (a number value)"
+
+package.preload["lazy.pkg.packspec"] = function()
+  local packspec = dofile(lazypath .. "/lua/lazy/pkg/packspec.lua")
+  local read_pkg_json = packspec.get
+
+  packspec.get = function(plugin)
+    local ok, result = pcall(read_pkg_json, plugin)
+
+    if ok then
+      return result
+    end
+
+    -- Any other error is a new one, and lazy.nvim would not name the plugin.
+    if not tostring(result):find(KNOWN_PKG_JSON_ERROR, 1, true) then
+      vim.notify(("pkg.json of %s was skipped: %s"):format(plugin.name, result), vim.log.levels.WARN)
+    end
+
+    return nil
+  end
+
+  return packspec
+end
+
 -- Windows only: matchit before the runtimepath fills, lazy's update checks when idle
 -- (lua/features/util/windows/lazy_nvim.lua).
 local on_windows = vim.fn.has("win32") == 1 and require("features.util.windows.lazy_nvim") or nil
