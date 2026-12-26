@@ -4,18 +4,36 @@ local M = {}
 
 local uv = vim.uv
 
+-- The LED has no change event an ordinary account may read, but reading it takes microseconds. fcitx5 is asked when it
+-- signals a change; the timer, which starts a process each time, only catches what no signal announced, and runs fast
+-- where none come (without a tray).
+local CAPS_INTERVAL_MS = 50
+local IME_INTERVAL_MS = 100
+local IME_INTERVAL_WITH_SIGNALS_MS = 1000
+local FIND_CAPS_INTERVAL_MS = 1000
+
 local backends = require("features.editor.korean_input.backends")
 local sources = backends.indicators()
-local im, caps_path, caps_watch = sources.im, sources.caps, sources.caps_watch
+local im, caps_path, watch_command = sources.im, sources.caps, sources.watch_command
 local both = sources.watch
 
 -- im is "" until the input method answers.
 local state = { im = "", caps = "" }
 
+-- lualine redraws by itself only once a second, or when the cursor moves.
+local function redraw_statusline()
+  local lualine = package.loaded["lualine"]
+
+  if lualine then
+    lualine.refresh({ place = { "statusline" } })
+  end
+end
+
 local function set(key, value)
   if state[key] ~= value then
     state[key] = value
     vim.g[key == "im" and "im_state" or "caps_state"] = value
+    redraw_statusline()
   end
 end
 
@@ -37,14 +55,16 @@ local function set_caps(on)
 end
 
 local caps_busy, im_busy, finding = false, false, false
+local last_find = -FIND_CAPS_INTERVAL_MS
 
 -- A replugged keyboard gets another LED node (inputN): look it up again.
 local function find_caps()
-  if finding then
+  if finding or uv.now() - last_find < FIND_CAPS_INTERVAL_MS then
     return
   end
 
   finding = true
+  last_find = uv.now()
   vim.schedule(function()
     finding = false
     caps_path = backends.caps_led()
@@ -88,7 +108,31 @@ end
 -- A read overlapping a switch may report the old mode: none starts during one, and an overlapping one reruns.
 local switching, generation = 0, 0
 
-local function read_im()
+local im_timer = nil
+local im_interval = IME_INTERVAL_MS
+local signalled = false
+
+local read_im
+
+local function poll_im()
+  if im_timer then
+    im_timer:start(im_interval, im_interval, vim.schedule_wrap(read_im))
+  end
+end
+
+-- A change found after a signal shows that signals come; one found without, that they do not.
+local function learn_from_change()
+  local interval = signalled and IME_INTERVAL_WITH_SIGNALS_MS or IME_INTERVAL_MS
+
+  if interval ~= im_interval then
+    im_interval = interval
+    if im_timer and im_timer:is_active() then
+      poll_im()
+    end
+  end
+end
+
+read_im = function()
   if im_busy or not im or switching > 0 then
     return
   end
@@ -102,11 +146,19 @@ local function read_im()
       return read_im()
     end
 
+    local before = state.im
+
     if res.code == 0 then
       set_im(im.hangul(res.stdout or ""))
     else
       set_im(nil)
     end
+
+    if state.im ~= before and before ~= "" then
+      learn_from_change()
+    end
+
+    signalled = false
   end
 
   local ok = pcall(vim.system, im.cmd, { text = true }, vim.schedule_wrap(on_exit))
@@ -114,6 +166,17 @@ local function read_im()
   if not ok then
     im_busy = false
     set_im(nil)
+  end
+end
+
+-- dbus-monitor's output; other tray programs send the same signal, which costs one more reading.
+local function on_signal(data)
+  if data:find("member=NewIcon", 1, true) then
+    vim.schedule(function()
+      signalled = true
+      generation = generation + 1
+      read_im()
+    end)
   end
 end
 
@@ -128,29 +191,47 @@ function M.switch_finished()
   read_im()
 end
 
+-- Windows: one long-lived windows_ime_helper for both, started once; focus changes pause and resume it through its
+-- stdin instead of ending and starting a process.
+local last_pair
+
+local function on_pair(data)
+  local pair = data:match("([01][01%-])%s*$")
+
+  if pair and pair ~= last_pair then
+    last_pair = pair
+    vim.schedule(function()
+      set_caps(pair:sub(1, 1) == "1")
+
+      if pair:sub(2, 2) == "-" then
+        set_im(nil)
+      else
+        set_im(pair:sub(2, 2) == "1")
+      end
+    end)
+  end
+end
+
+-- A command that runs while Neovim has the focus: macOS' watcher, or on Linux what prints fcitx5's signals.
 local watcher = nil
 
-local function watch_caps()
-  if watcher or not caps_watch then
+local function start_watcher(command, on_data, on_ended)
+  if watcher or not command then
     return
   end
 
-  local last, proc = nil, nil
+  local proc = nil
   local ok = pcall(function()
-    proc = vim.system(caps_watch, {
+    proc = vim.system(command, {
       stdout = function(_, data)
-        local on = data and data:match("([01])%s*$")
-
-        if on and on ~= last then
-          last = on
-          vim.schedule(function()
-            set_caps(on == "1")
-          end)
+        if data then
+          on_data(data)
         end
       end,
     }, function()
       if watcher == proc then
         watcher = nil
+        vim.schedule(on_ended)
       end
     end)
   end)
@@ -158,20 +239,11 @@ local function watch_caps()
   watcher = ok and proc or nil
 end
 
--- Windows: one long-lived windows_ime_helper for both, started once; focus changes pause and resume it through its
--- stdin instead of ending and starting a process.
-local last_pair
-
-local function on_pair(data)
-  local pair = data:match("([01][01])%s*$")
-
-  if pair and pair ~= last_pair then
-    last_pair = pair
-    vim.schedule(function()
-      set_caps(pair:sub(1, 1) == "1")
-      set_im(pair:sub(2, 2) == "1")
-    end)
-  end
+-- Ended by itself: no mark rather than one that no longer follows.
+local function clear_marks()
+  last_pair = nil
+  set_im(nil)
+  set_caps(false)
 end
 
 -- Whether Neovim has the focus, as far as the indicators were told.
@@ -204,8 +276,8 @@ local function watch_both()
   end
 end
 
-local has_caps = caps_path ~= nil or caps_watch ~= nil or both ~= nil
-local has_im = im ~= nil or both ~= nil
+local has_caps = caps_path ~= nil or watch_command ~= nil or both ~= nil
+local has_im = im ~= nil or watch_command ~= nil or both ~= nil
 
 function M.start()
   if not has_im and not has_caps then
@@ -216,11 +288,11 @@ function M.start()
   local timers = {}
 
   if caps_path then
-    timers[#timers + 1] = { assert(uv.new_timer()), 200, read_caps }
+    timers[#timers + 1] = { assert(uv.new_timer()), CAPS_INTERVAL_MS, read_caps }
   end
 
   if im then
-    timers[#timers + 1] = { assert(uv.new_timer()), 1000, vim.schedule_wrap(read_im) }
+    im_timer = assert(uv.new_timer())
   end
 
   local function run()
@@ -229,9 +301,16 @@ function M.start()
       t[1]:start(0, t[2], t[3])
     end
 
-    if caps_watch then
-      watch_caps()
+    if im then
+      read_im()
+      poll_im()
+      start_watcher(im.signals, on_signal, function()
+        im_interval = IME_INTERVAL_MS
+        poll_im()
+      end)
     end
+
+    start_watcher(watch_command, on_pair, clear_marks)
 
     if both then
       watch_both()
@@ -244,11 +323,17 @@ function M.start()
       t[1]:stop()
     end
 
+    if im_timer then
+      im_timer:stop()
+    end
+
     if both then
       watcher_bridge().send("p")
     elseif watcher then
-      watcher:kill("sigterm")
+      local ended = watcher
+
       watcher = nil
+      ended:kill("sigterm")
     end
   end
 
@@ -271,6 +356,10 @@ function M.start()
         if not t[1]:is_closing() then
           t[1]:close()
         end
+      end
+
+      if im_timer and not im_timer:is_closing() then
+        im_timer:close()
       end
     end,
   })

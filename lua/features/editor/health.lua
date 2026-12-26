@@ -221,6 +221,21 @@ local function korean_input()
     end
   end
 
+  if status.MACOS and not backends.remote() then
+    local sources, why = backends.macos_sources()
+
+    if sources then
+      status.available("English on leaving Insert", "osascript, to " .. sources.english)
+      status.available("IME and Caps Lock in the statusline", "osascript, now " .. sources.current)
+    else
+      status.blocked("English on leaving Insert, IME and Caps Lock in the statusline", why)
+    end
+
+    neovide_preedit()
+
+    return
+  end
+
   -- The first tool whose input method answers, as the switch picks it.
   local working, silent = nil, {}
 
@@ -241,8 +256,7 @@ local function korean_input()
       { "start fcitx5, fcitx or ibus" }
     )
   else
-    local advice = status.MACOS and "macism, im-select or issw"
-      or status.WINDOWS and "Visual Studio's cl (builds native/windows_ime_helper.c), or im-select.exe"
+    local advice = status.WINDOWS and "Visual Studio's cl (builds native/windows_ime_helper.c), or im-select.exe"
       or "fcitx5, fcitx or ibus"
 
     status.blocked("English on leaving Insert", "no IME tool found", { "install " .. advice })
@@ -268,7 +282,7 @@ local function korean_input()
     for _, line in ipairs(ime_helper.reports()) do
       vim.health.info("windows_ime_helper reported " .. line)
     end
-  elseif status.LINUX or status.MACOS then
+  elseif status.LINUX then
     local sources = backends.indicators()
 
     if sources.im and backends.answers(sources.im.cmd) == false then
@@ -278,19 +292,13 @@ local function korean_input()
     elseif sources.im then
       status.available("IME in the statusline", table.concat(sources.im.cmd, " "))
     else
-      status.blocked(
-        "IME in the statusline",
-        "missing " .. (status.LINUX and "fcitx5-remote" or "macism, im-select or issw")
-      )
+      status.blocked("IME in the statusline", "missing fcitx5-remote")
     end
 
-    if sources.caps or sources.caps_watch then
-      status.available("Caps Lock in the statusline", sources.caps or sources.caps_watch[1])
+    if sources.caps then
+      status.available("Caps Lock in the statusline", sources.caps)
     else
-      status.blocked(
-        "Caps Lock in the statusline",
-        status.LINUX and "no /sys/class/leds/input*::capslock node" or "no osascript"
-      )
+      status.blocked("Caps Lock in the statusline", "no /sys/class/leds/input*::capslock node")
     end
   else
     status.unsupported("IME and Caps Lock in the statusline", "they read fcitx5 and a sysfs LED, or macOS tools")

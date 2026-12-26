@@ -60,7 +60,7 @@ A Mason package with no build for the machine is reported as not supported; the 
 ## macOS
 
 - Neovim: `brew install neovim`.
-- IME: `macism`, `im-select` or `issw`; Caps Lock and the window raise go through `osascript`.
+- IME: nothing to install; the switch, the marks and the window raise go through macOS' own `osascript`. Keep an English layout (ABC or U.S.) enabled, and check with `:FeatureStatus` ([Korean input](features/editor.md#korean-input)).
 - C and C++ debug through LLDB: `xcode-select --install` brings `lldb-dap` (Xcode 16 tools), or `:MasonInstall codelldb`. gdb cannot debug programs on Apple silicon; on Intel, `brew install gdb` and codesign it.
 - QEMU user mode and kbuildlab guests are Linux only.
 

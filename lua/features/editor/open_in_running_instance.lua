@@ -247,7 +247,7 @@ local RAISE = {
         local script =
           'tell application "System Events" to set frontmost of (first process whose unix id is %d) to true'
 
-        if succeeds({ "osascript", "-e", script:format(pid) }) then
+        if succeeds({ "/usr/bin/osascript", "-e", script:format(pid) }) then
           return true
         end
       end

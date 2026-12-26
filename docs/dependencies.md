@@ -58,8 +58,8 @@ Everything this configuration uses: how much it needs each one, and who installs
 | JavaScript in a browser under the debugger | Chrome or Edge (`pwa-chrome`, `pwa-msedge`) | all |
 | Foreign architectures | `qemu-<arch>` and a gdb for the target (`<triple>-gdb` or `gdb-multiarch`) | Linux |
 | kbuildlab guests | [kbuildlab](https://github.com/yugeun-song/kbuildlab); [gdbtools](https://github.com/yugeun-song/gdbtools) optional | Linux |
-| Korean input switch and marks | `fcitx5`, `fcitx` or `ibus` | Linux |
-| | `macism`, `im-select` or `issw`; `osascript` | macOS |
+| Korean input switch and marks | `fcitx5`, `fcitx` or `ibus`; `dbus-monitor` (dbus) for marks that follow at once | Linux |
+| | nothing: `osascript` comes with the system | macOS |
 | | Visual Studio's `cl` (builds the helper), else `im-select.exe` | Windows; WSL: `im-select.exe` |
 | WSL connection | WSL with Neovim in the distribution, Visual Studio's `cl` (builds the bridge); Neovide for its GUI mode | Windows |
 | Window raise for `scripts/open-at.lua` | `hyprctl`, `swaymsg`, `niri`, `kdotool` or `xdotool` | Linux desktops |

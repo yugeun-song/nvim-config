@@ -3,6 +3,9 @@
 -- backends.lua.
 local M = {}
 
+-- A switch that hangs counts as failed; it would hold back the indicator too.
+local SWITCH_TIMEOUT_MS = 3000
+
 local function on_foot()
   for _, ui in ipairs(vim.api.nvim_list_uis()) do
     if ui.stdout_tty and (ui.term_name or ""):find("^foot") then
@@ -21,6 +24,7 @@ function M.setup()
   -- process. Elsewhere the command runs as it always did.
   local backends = require("features.editor.korean_input.backends")
   local win = vim.fn.has("win32") == 1
+  local mac = vim.fn.has("mac") == 1
   local wsl_bridge = vim.fn.has("wsl") == 1 and require("features.editor.korean_input.wsl_bridge") or nil
   local has_wsl_bridge = wsl_bridge ~= nil and not backends.remote() and wsl_bridge.resolve() ~= nil
   local send = win and require("features.util.windows.ime_helper").send or nil
@@ -55,6 +59,14 @@ function M.setup()
 
           if left > 1 then
             switch(i % #cmds + 1, left - 1)
+          elseif mac then
+            local why = vim.trim(res.stderr or "")
+
+            vim.notify_once(
+              ("The input source was not switched to English (exit code %d): %s"):format(res.code, why),
+              vim.log.levels.WARN,
+              { title = "Korean input" }
+            )
           end
         end
 
@@ -62,7 +74,12 @@ function M.setup()
       end
 
       indicator.switch_started()
-      local ok, err = pcall(vim.system, cmd, { stdout = false, stderr = win, text = true }, vim.schedule_wrap(done))
+      local ok, err = pcall(
+        vim.system,
+        cmd,
+        { stdout = false, stderr = win or mac, text = true, timeout = SWITCH_TIMEOUT_MS },
+        vim.schedule_wrap(done)
+      )
 
       if not ok then
         done({ code = -1, stderr = tostring(err) })

@@ -5,6 +5,93 @@ function M.remote()
   return (vim.env.SSH_CONNECTION or "") ~= "" or (vim.env.SSH_TTY or "") ~= ""
 end
 
+-- macOS needs no installed tool: its own osascript calls Text Input Sources, by its full path, since a program of the
+-- same name could come first on PATH and macOS protects /usr/bin.
+local OSASCRIPT = "/usr/bin/osascript"
+local MACOS_PROBE_TIMEOUT_MS = 5000
+
+local function jxa(script)
+  return { OSASCRIPT, "-l", "JavaScript", "-e", script }
+end
+
+-- Selects the English layout used last (ABC, U.S., Dvorak). Only an enabled source can be selected, and that one may
+-- have been removed since; then the ASCII-capable source used last is tried. An error ends osascript with exit code 1.
+local MACOS_SWITCH_JXA = [==[
+ObjC.import("Carbon");
+const noErr = 0;
+const selected = (source) => Number($.TISSelectInputSource(source)) === noErr;
+if (!selected($.TISCopyCurrentASCIICapableKeyboardLayoutInputSource())
+    && !selected($.TISCopyCurrentASCIICapableKeyboardInputSource())) {
+  throw new Error("macOS selected no English input source: enable ABC or U.S. in the keyboard settings");
+}
+]==]
+
+-- sourceId() gives a source's ID, or "" when it cannot be read. TISGetInputSourceProperty returns a bare pointer;
+-- CFMakeCollectable, which returns its argument unchanged, is bound here only to give it an object's type.
+local MACOS_SOURCE_ID_JXA = [==[
+ObjC.import("AppKit");
+ObjC.import("Carbon");
+ObjC.bindFunction("CFMakeCollectable", ["id", ["void *"]]);
+const sourceId = (source) => {
+  const id = ObjC.unwrap($.CFMakeCollectable($.TISGetInputSourceProperty(source, $.kTISPropertyInputSourceID)));
+  return typeof id === "string" ? id : "";
+};
+]==]
+
+-- Prints Caps Lock and the IME as two digits, 1 for on and for Hangul, or - for an IME that cannot be read. It prints
+-- on a change, and every few seconds, since the first write after Neovim closes the pipe ends it. A process sees another
+-- program's switch only after its run loop ran, so each turn runs the loop once without waiting. The turns stay inside
+-- this process: macOS gives Caps Lock changes only to programs allowed to watch the keyboard.
+local MACOS_WATCH_JXA = MACOS_SOURCE_ID_JXA
+  .. [==[
+const intervalSeconds = 0.05;
+const turnsBetweenWrites = 100;
+const capsLockFlag = 1 << 16;
+const utf8 = 4;
+const out = $.NSFileHandle.fileHandleWithStandardOutput;
+let last = "";
+let turns = 0;
+for (;;) {
+  $.CFRunLoopRunInMode($.kCFRunLoopDefaultMode, 0, false);
+  const id = sourceId($.TISCopyCurrentKeyboardInputSource());
+  const caps = Number($.NSEvent.modifierFlags) & capsLockFlag ? "1" : "0";
+  const ime = id === "" ? "-" : /Korean|Gureum\.han/.test(id) ? "1" : "0";
+  if (caps + ime !== last || ++turns >= turnsBetweenWrites) {
+    last = caps + ime;
+    turns = 0;
+    out.writeData($(last + "\n").dataUsingEncoding(utf8));
+  }
+  delay(intervalSeconds);
+}
+]==]
+
+-- Prints the current source's ID and the English layout's, changing nothing.
+local MACOS_PROBE_JXA = MACOS_SOURCE_ID_JXA
+  .. [==[
+[$.TISCopyCurrentKeyboardInputSource(), $.TISCopyCurrentASCIICapableKeyboardLayoutInputSource()].map(sourceId).join("\n");
+]==]
+
+-- For :FeatureStatus: the current source's ID and the English layout's, or nil and why macOS did not answer.
+function M.macos_sources()
+  local ok, res = pcall(function()
+    return vim.system(jxa(MACOS_PROBE_JXA), { text = true, timeout = MACOS_PROBE_TIMEOUT_MS }):wait()
+  end)
+
+  if not ok then
+    return nil, tostring(res)
+  end
+
+  local current, english = (res.stdout or ""):match("^(%w[^\n]*)\n(%w[^\n]*)\n?$")
+
+  if res.code ~= 0 or not current then
+    local why = vim.trim(res.stderr or "")
+
+    return nil, ("osascript: exit code %d, %s"):format(res.code, why ~= "" and why or "no input source IDs")
+  end
+
+  return { current = current, english = english }
+end
+
 -- Installed switch commands, preferred first. opts.build = false: never start the Windows helper's build.
 function M.english_commands(opts)
   if M.remote() then
@@ -14,11 +101,7 @@ function M.english_commands(opts)
   local candidates
 
   if vim.fn.has("mac") == 1 then
-    candidates = {
-      { "macism", "com.apple.keylayout.ABC" },
-      { "im-select", "com.apple.keylayout.ABC" },
-      { "issw", "com.apple.keylayout.ABC" },
-    }
+    candidates = { jxa(MACOS_SWITCH_JXA) }
   elseif vim.fn.has("win32") == 1 then
     -- windows_ime_helper turns the IME to its English mode and keeps the keyboard layout; im-select.exe switches
     -- layouts.
@@ -72,39 +155,27 @@ function M.answers(cmd)
   return ok and res.code == 0 and vim.trim(res.stdout or "") ~= ""
 end
 
--- Prints Caps Lock as 1 or 0 every 200 ms; the first write after Neovim closes the pipe ends it.
-local CAPS_JXA = 'ObjC.import("AppKit"); const out = $.NSFileHandle.fileHandleWithStandardOutput; for (;;) { '
-  .. 'out.writeData($(($.NSEvent.modifierFlags & 65536) ? "1\\n" : "0\\n").dataUsingEncoding(4)); delay(0.2); }'
-
-local function korean_source(out)
-  return out:find("Korean", 1, true) ~= nil or out:find("Gureum.han", 1, true) ~= nil
-end
+-- Prints a line when fcitx5 changes its tray icon, which it does on every input method switch. The match lets only
+-- that signal through: it holds no typed text.
+local FCITX5_SIGNALS = {
+  "dbus-monitor",
+  "--session",
+  "type='signal',interface='org.kde.StatusNotifierItem',member='NewIcon'",
+}
 
 function M.caps_led()
   return vim.fn.glob("/sys/class/leds/input*::capslock/brightness", true, true)[1]
 end
 
--- What the statusline reads: im = { cmd, hangul(stdout) }; Caps Lock as a sysfs LED node (caps) or as a
--- command printing 1 or 0 per line (caps_watch); or both from one watcher printing <caps><ime> (watch).
+-- What the statusline reads: im = { cmd, hangul(stdout), signals = a command that prints when to ask } and Caps Lock as a sysfs LED node (caps); or both from one
+-- watcher printing <caps><ime>, a command of its own (watch_command) or Windows' helper (watch).
 function M.indicators()
   if M.remote() then
     return {}
   end
 
   if vim.fn.has("mac") == 1 then
-    local im = nil
-
-    for _, name in ipairs({ "macism", "im-select", "issw" }) do
-      if vim.fn.executable(name) == 1 then
-        im = { cmd = { name }, hangul = korean_source }
-
-        break
-      end
-    end
-
-    local watch = vim.fn.executable("osascript") == 1 and { "osascript", "-l", "JavaScript", "-e", CAPS_JXA } or nil
-
-    return { im = im, caps_watch = watch }
+    return { watch_command = vim.fn.executable(OSASCRIPT) == 1 and jxa(MACOS_WATCH_JXA) or nil }
   end
 
   -- Windows: one windows_ime_helper prints Caps Lock and the IME's mode as two digits, at start and on every change.
@@ -131,6 +202,7 @@ function M.indicators()
       hangul = function(out)
         return vim.trim(out) == "hangul"
       end,
+      signals = vim.fn.executable("dbus-monitor") == 1 and FCITX5_SIGNALS or nil,
     }
   end
 
