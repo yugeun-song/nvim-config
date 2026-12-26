@@ -169,8 +169,10 @@ echo "== cases:$(printf ' %s' $cases) (seed $seed)"
 for name in $cases; do
   {
     # label=disable: an SELinux host refuses the mount otherwise, and relabelling would change the user's files.
+    # The empty tmpfs hides the host's keyboard lights: with its Caps Lock on, the mark would be EN instead of en.
     podman run --rm --init --network none --timeout "$CASE_LIMIT_S" --memory "$MEMORY" --memory-swap "$MEMORY" \
-      --pids-limit 1024 --security-opt label=disable --label "$LABEL" --label "org.nvim-config.test.run=$RUN" \
+      --pids-limit 1024 --security-opt label=disable --tmpfs /sys/class/leds:ro,notmpcopyup \
+      --label "$LABEL" --label "org.nvim-config.test.run=$RUN" \
       --name "nvim-config-test-korean-input-$name-$RUN" -v "$REPO:/repo:ro" "$image" \
       sh -c "$INSIDE" sh "$name" "$seed" >"$WORK/$name.log" 2>&1
     echo $? >"$WORK/$name.code"
