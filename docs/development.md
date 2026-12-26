@@ -46,6 +46,18 @@ Each tool comes from PATH, else Mason's `bin`; a missing tool prints `skip`. A F
 
 No CI: every test runs by hand.
 
+### All at once
+
+`nvim -l tests/run.lua [--jobs N] [--containers] [--list] [TEST...]` runs every test this system can run, the repository check included, and prints PASS, FAIL or SKIP for each, a failure with its output; the exit code is 1 when one failed. About two minutes on Linux.
+
+- As many tests run side by side as cores and free memory allow, up to four; `--jobs` sets the number.
+- `--list` shows the names and what this system skips. Names run only those tests.
+- `--containers` adds the nine distributions below: large downloads, and long.
+- On Windows it builds and tests the native programs too. The IME helper's test switches the foreground IME to English and raises a window, so it runs alone, at the end.
+- `startup` starts the whole configuration, opens files and runs every health check. `:FeatureStatus` alone shows what a system lacks, not whether the features work.
+
+No test covers debugging sessions, how the colorscheme and the keystroke display look, Discord Rich Presence with a running Discord, or macOS' input sources.
+
 ### Containers (Linux host)
 
 `sh tests/containers/run.sh [--keep] [--rebuild] [DISTRIBUTION...]` tests the configuration in official distribution images through rootless podman: arch, debian (stable), ubuntu (LTS), fedora, rocky (10), opensuse (Tumbleweed), void, nixos, gentoo.

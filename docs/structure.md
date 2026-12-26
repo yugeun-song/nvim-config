@@ -43,7 +43,7 @@ nvim-config/
 ├── native/                      windows_ime_helper.c, windows_wsl_bridge.c and their .clang-format
 ├── scripts/                     check_repository.lua, update_credits.lua, reset_to_fresh_clone.lua, open-at.lua,
 │                                wsl.lua, alive_lsp_over_stdio.lisp
-├── tests/                       containers/ and korean_input/ (Linux host),
+├── tests/                       run.lua (all that this system can run), containers/ and korean_input/ (Linux host),
 │                                managed_paths/, msvc_compile_database/, windows_ime_helper/, windows_wsl_bridge/,
 │                                focus_events/, config_fuzz/, code_navigation/
 └── docs/                        this documentation; docs/features/ has one page per category, agent-guide.md the
