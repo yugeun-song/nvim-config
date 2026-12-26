@@ -95,6 +95,20 @@ Only this command starts it. When it ends or is interrupted it removes everythin
 
 A failure prints the steps before it and the seed that repeats it. Nothing of the configuration's state is written (no ShaDa, session, undo or swap file), and lazy.nvim checks no remote.
 
+### Korean input on Linux
+
+`sh tests/korean_input/run.sh [--keep] [--rebuild] [--seed N] [CASE...]` runs the switch to English and the `한`/`EN` mark against real IBus and fcitx5 in rootless podman containers, so the host's input method is never touched. It needs an x86_64 Linux host.
+
+| Case | Checks |
+|---|---|
+| `ibus` | the mark follows the Hangul key within a second; the switch on leaving Insert and on regaining the focus, with the Hangul key still working after it; the user's keyboard layout is kept |
+| `ibus_settings` | `vim.g.ibus_english_engine`, ibus-hangul's own settings, and which input method is taken with both installed |
+| `ibus_faults` | the engine, `dbus-monitor` or the daemon dies or hangs: the mark goes instead of showing its last value, comes back, a failed switch is told once, and fcitx5 is not started |
+| `ibus_random` | random keys, mode changes, focus changes and faults for 45 s: the mark may be empty, never wrong. `--seed` repeats a run |
+| `fcitx5` | the mark and the switch, and fcitx5 hanging, dying, or without a focused window |
+
+A small client with the focus stands in for the terminal's window; a real keyboard, terminal and desktop are not part of it. Building the image needs the network, the cases run without it. At the end the image is removed, and the Arch image if the script pulled it; `--keep` keeps both, `--clean` removes them.
+
 ### Windows IME helper
 
 `powershell -ExecutionPolicy Bypass -File tests\windows_ime_helper\run.ps1 [-FuzzSeconds 60] [-Nvim nvim]` builds and runs every test in a temporary directory and prints PASS, FAIL or SKIP per step:

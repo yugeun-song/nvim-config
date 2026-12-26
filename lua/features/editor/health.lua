@@ -240,15 +240,15 @@ local function korean_input()
   local working, silent = nil, {}
 
   for _, cmd in ipairs(backends.english_commands({ build = false })) do
-    if backends.answers(cmd) == false then
-      silent[#silent + 1] = cmd[1]
+    if backends.answers(cmd.program) == false then
+      silent[#silent + 1] = cmd.program
     elseif not working then
       working = cmd
     end
   end
 
   if working then
-    status.available("English on leaving Insert", table.concat(working, " "))
+    status.available("English on leaving Insert", vim.fs.basename(working.program))
   elseif #silent > 0 then
     status.blocked(
       "English on leaving Insert",
@@ -285,14 +285,18 @@ local function korean_input()
   elseif status.LINUX then
     local sources = backends.indicators()
 
-    if sources.im and backends.answers(sources.im.cmd) == false then
+    if sources.ibus and backends.answers("ibus") == false then
+      status.blocked("IME in the statusline", "ibus does not answer: the indicator stays hidden", { "start ibus" })
+    elseif sources.ibus then
+      status.available("IME in the statusline", "ibus, through dbus-monitor")
+    elseif sources.im and backends.answers(sources.im.cmd[1]) == false then
       status.blocked("IME in the statusline", "fcitx5 does not answer fcitx5-remote: the indicator stays hidden", {
-        "start fcitx5 (ibus and fcitx have no indicator)",
+        "start fcitx5, or set XMODIFIERS=@im=ibus in an IBus session (fcitx has no indicator)",
       })
     elseif sources.im then
       status.available("IME in the statusline", table.concat(sources.im.cmd, " "))
     else
-      status.blocked("IME in the statusline", "missing fcitx5-remote")
+      status.blocked("IME in the statusline", "missing fcitx5-remote, or ibus with dbus-monitor")
     end
 
     if sources.caps then

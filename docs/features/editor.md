@@ -96,14 +96,20 @@ Korean input without leaving Normal mode in Hangul.
 
   | System | Tools, in order |
   |---|---|
-  | Linux | `fcitx5-remote -c`, `fcitx-remote -c`, `ibus engine` with `vim.g.ibus_english_engine` (default `xkb:us::eng`); ibus first when `XMODIFIERS` names it |
+  | Linux | `fcitx5-remote -c`, `fcitx-remote -c`, IBus (below); only IBus where it is the input method |
   | macOS | `/usr/bin/osascript`, to the English layout used last |
   | Windows | the [IME helper](util.md#windows-ime-helper)'s `ime-english`, which keeps the keyboard layout; else `im-select.exe 1033` |
   | WSL | `windows_ime_helper wsl-watch-input-state` (when launched from host Windows), else `im-select.exe 1033` |
 
   macOS needs nothing installed: its own `/usr/bin/osascript` selects the English layout used last (ABC, U.S., Dvorak and so on), so there is no layout to configure; type once in another English layout to change it. At least one must be enabled under System Settings > Keyboard > Input Sources. No other program is looked up on PATH. When macOS refuses the switch, Neovim says why once; one that takes longer than 3 s counts as failed. `:FeatureStatus` asks macOS for the current input source and the English layout, and shows its error if it does not answer.
 
+  On Linux and macOS a switch that worked and then fails is reported once.
+
   On Windows the switch is a line to the running indicator watcher's stdin, starting no process.
+
+  With both installed, `XMODIFIERS`, `GTK_IM_MODULE` and `QT_IM_MODULE`, in this order, say which one the session uses. When none names one, it is IBus if only IBus runs, else fcitx5. `fcitx5-remote` never runs in an IBus session: D-Bus would start fcitx5 for it, and that ends IBus.
+
+  ibus-hangul keeps Hangul and English as two modes inside its one engine. The switch starts that engine anew, in its English mode, so the Hangul key still works afterwards. An `xkb:` layout is left as it is. Any other engine, and a `hangul` engine set to start in Hangul or to have no English mode, is replaced by `xkb:us::eng`; the desktop's own shortcut brings it back. `vim.g.ibus_english_engine`, set before the start, names an engine to use in every case.
 
 - **foot**: its private IME mode sequence (through `nvim_ui_send`) keeps the IME on only in Insert mode.
 
@@ -111,11 +117,15 @@ Korean input without leaving Normal mode in Hangul.
 
   | System | Caps Lock | IME |
   |---|---|---|
-  | Linux | `/sys/class/leds/input*::capslock/brightness`, every 50 ms: the LED sends no event an ordinary account may read | `fcitx5-remote -n` when fcitx5 signals a change, on Insert enter and leave, focus and idle, and every second |
+  | Linux | `/sys/class/leds/input*::capslock/brightness`, every 50 ms: the LED sends no event an ordinary account may read | `fcitx5-remote -n` when fcitx5 signals a change, on Insert enter and leave, focus and idle, and every second; or IBus' signals |
   | macOS | one `osascript` process reads both every 50 ms and prints changes | |
   | Windows | one `windows_ime_helper watch-input-state` process reports both on each change | |
 
   The statusline is redrawn as soon as a mark changes. fcitx5's signal is the one that updates its tray icon, read through `dbus-monitor` with a match that lets only this signal through, so no typed text is seen. Without a tray (or `dbus-monitor`) fcitx5 sends none; then `fcitx5-remote` is asked every 100 ms instead.
+
+  IBus tells its engine and mode through signals on its own bus, read by one `dbus-monitor` while Neovim has the focus. That bus carries typed keys too; the matches let only the engine's and the mode's signals through. ibus-hangul cannot be asked for its mode, so the mark is empty from the start of Neovim until the mode first changes.
+
+  A mark that cannot be confirmed is removed rather than left at its last value. `fcitx5-remote` gets one second to answer. No signal tells of a dead IBus engine or a daemon that hangs, so IBus is asked for its engine every second, and `dbus-monitor` has to show that question: this checks every part a signal passes. When a part fails, the mark is removed within about 3 seconds and the watcher starts anew, first after 2 seconds, then at growing intervals up to 32.
 
 ### Neovide
 
@@ -129,7 +139,7 @@ None. The langmap and the switch load at start, so keys typed during startup are
 
 | System | Switch | Indicators |
 |---|---|---|
-| Linux | `fcitx5`, `fcitx` or `ibus` | `fcitx5-remote` and the sysfs Caps Lock LED |
+| Linux | `fcitx5`, `fcitx` or `ibus` | `fcitx5-remote`, or `ibus`, `dbus-monitor` and `dbus-send`; the sysfs Caps Lock LED |
 | macOS | nothing to install | nothing to install |
 | Windows | Visual Studio's `cl`, to build the helper; else `im-select.exe` | the helper |
 | WSL | `windows_ime_helper` (from host Windows) or `im-select.exe` | `windows_ime_helper` (from host Windows), else as Linux |
@@ -140,7 +150,7 @@ None. The langmap and the switch load at start, so keys typed during startup are
 |---|---|---|---|
 | `langmap` | yes | yes | yes |
 | English on leaving Insert | yes | yes | yes |
-| `한`/`EN` indicator | fcitx5 only (ibus and fcitx4 have none) | yes | yes |
+| `한`/`EN` indicator | fcitx5 and IBus (fcitx4 has none) | yes | yes |
 | Caps Lock indicator | yes | yes | yes |
 
 WSL counts as Linux, with the switch through `im-select.exe`. `langmap` assumes the Dubeolsik layout.

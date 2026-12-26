@@ -58,7 +58,7 @@ Everything this configuration uses: how much it needs each one, and who installs
 | JavaScript in a browser under the debugger | Chrome or Edge (`pwa-chrome`, `pwa-msedge`) | all |
 | Foreign architectures | `qemu-<arch>` and a gdb for the target (`<triple>-gdb` or `gdb-multiarch`) | Linux |
 | kbuildlab guests | [kbuildlab](https://github.com/yugeun-song/kbuildlab); [gdbtools](https://github.com/yugeun-song/gdbtools) optional | Linux |
-| Korean input switch and marks | `fcitx5`, `fcitx` or `ibus`; `dbus-monitor` (dbus) for marks that follow at once | Linux |
+| Korean input switch and marks | `fcitx5`, `fcitx` or `ibus`; `dbus-monitor` and `dbus-send` (dbus) for marks that follow at once and for IBus | Linux |
 | | nothing: `osascript` comes with the system | macOS |
 | | Visual Studio's `cl` (builds the helper), else `im-select.exe` | Windows; WSL: `im-select.exe` |
 | WSL connection | WSL with Neovim in the distribution, Visual Studio's `cl` (builds the bridge); Neovide for its GUI mode | Windows |
@@ -89,7 +89,7 @@ Everything this configuration uses: how much it needs each one, and who installs
 | Program | For |
 |---|---|
 | `stylua`, `lua-language-server`, `taplo`, `rumdl`, `clang-format` (21 or later) | `scripts/check_repository.lua` (PATH, else Mason's) |
-| `podman` (rootless) | `tests/containers/run.sh` |
+| `podman` (rootless) | `tests/containers/run.sh`, `tests/korean_input/run.sh` |
 | `script` (util-linux) | `tests/managed_paths/run.sh` |
 | `ctags`, `cscope`, GNU Global, `clangd`, `rg` | `tests/code_navigation/check.lua`, each for its steps (SKIP without) |
 | PowerShell and Visual Studio | `tests/windows_ime_helper/run.ps1`, `tests/windows_wsl_bridge/run.ps1` |

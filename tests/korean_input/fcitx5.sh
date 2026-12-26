@@ -1,0 +1,93 @@
+#!/bin/bash
+. /cfg/tests/korean_input/common.sh
+# IBus is installed too. No setting names an input method until the end.
+unset XMODIFIERS
+export DISPLAY=:9
+
+method() { timeout 1 fcitx5-remote -n 2>/dev/null; }
+method_is() { [ "$(method)" = "$1" ]; }
+
+start_fcitx5() {
+  fcitx5 -d >/dev/null 2>&1
+  wait_until 10 timeout 1 fcitx5-remote >/dev/null 2>&1 || stop "fcitx5 did not start"
+}
+
+open_window() {
+  python "$HERE/fcitx5_window.py" &
+  window=$!
+  wait_until 5 method_is keyboard-us || stop "fcitx5 gave the window no focus"
+}
+
+hangul_on() {
+  fcitx5-remote -o
+  expect_mark 한 "$1" "$2"
+}
+
+Xvfb "$DISPLAY" >/dev/null 2>&1 &
+mkdir -p ~/.config/fcitx5
+cat >~/.config/fcitx5/profile <<'PROFILE'
+[Groups/0]
+Name=Default
+Default Layout=us
+DefaultIM=hangul
+
+[Groups/0/Items/0]
+Name=keyboard-us
+
+[Groups/0/Items/1]
+Name=hangul
+
+[GroupOrder]
+0=Default
+PROFILE
+
+expect_choice fcitx5-remote "neither runs, no setting"
+start_fcitx5
+expect_choice fcitx5-remote "fcitx5 runs, no setting"
+expect_choice fcitx5-remote "GLFW_IM_MODULE says nothing" GLFW_IM_MODULE=ibus
+expect_choice ibus "XMODIFIERS names IBus" XMODIFIERS=@im=ibus
+open_window
+start_neovim
+
+expect_mark en 2 "English shows en"
+hangul_on 1 "Hangul shows 한"
+leave_insert
+expect_mark en 1 "leaving Insert shows en"
+check "fcitx5 itself is in English" method_is keyboard-us
+hangul_on 2 "Hangul again"
+focus Lost
+focus Gained
+expect_mark en 2 "regaining the focus shows en"
+check "and switched fcitx5" method_is keyboard-us
+hangul_on 2 "Hangul before the faults"
+
+pkill -STOP -x fcitx5
+expect_mark "" 3 "fcitx5 hangs: no mark"
+leave_insert
+check "the failed switch is told" wait_until 3 has_one_warning
+leave_insert
+sleep 2
+check "only once" has_one_warning
+check "Neovim answers meanwhile" answers
+keep_mark "" 1 "a failed switch shows no en"
+pkill -CONT -x fcitx5
+hangul_on 3 "fcitx5 goes on: the mark is back"
+
+pkill -KILL -x fcitx5
+kill "$window"
+expect_mark "" 3 "fcitx5 dies: no mark"
+start_fcitx5
+keep_mark "" 2 "fcitx5 without a focused window names no method: no mark"
+open_window
+expect_mark en 3 "a window has the focus: the mark is back"
+hangul_on 2 "and follows Hangul"
+
+quit_neovim
+export XMODIFIERS=@im=fcitx
+start_neovim
+hangul_on 2 "the same with XMODIFIERS naming fcitx"
+leave_insert
+expect_mark en 1 "and leaving Insert shows en"
+quit_neovim
+check "nothing is left after Neovim" wait_until 2 has_no_monitor
+echo DONE

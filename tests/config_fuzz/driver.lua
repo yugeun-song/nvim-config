@@ -84,7 +84,11 @@ watch_notify()
 -- The commands the configuration switches the input method with, asked once here (no helper build) rather than
 -- by the recorder on each command started.
 pcall(function()
-  recorder.know_switch_commands(require("features.editor.korean_input.backends").english_commands({ build = false }))
+  local commands = require("features.editor.korean_input.backends").english_commands({ build = false })
+
+  recorder.know_switch_commands(vim.tbl_map(function(command)
+    return command.argv
+  end, commands))
 end)
 
 -- The samples, in a directory whose path has a space, Hangul and &.

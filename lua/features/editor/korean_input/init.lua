@@ -4,7 +4,8 @@
 local M = {}
 
 -- A switch that hangs counts as failed; it would hold back the indicator too.
-local SWITCH_TIMEOUT_MS = 3000
+-- Linux' tools take milliseconds, macOS' osascript and a program started on Windows more.
+local SWITCH_TIMEOUT_MS = vim.fn.has("linux") == 1 and vim.fn.has("wsl") == 0 and 1000 or 3000
 
 local function on_foot()
   for _, ui in ipairs(vim.api.nvim_list_uis()) do
@@ -42,42 +43,94 @@ function M.setup()
     local group = vim.api.nvim_create_augroup("korean_input", { clear = true })
     local is_focused = true
 
+    local has_worked = false
+    local is_switching, is_switch_due = false, false
+    local switch
+
+    local function start_switch()
+      if #cmds == 0 then
+        return
+      end
+
+      if is_switching then
+        is_switch_due = true
+
+        return
+      end
+
+      is_switching = true
+      switch(chosen, #cmds)
+    end
+
+    -- An input method that hangs holds each switch for a while: one runs at a time, and one more after
+    -- it, unless Neovim lost the focus or is in Insert mode again.
+    local function finish_switch()
+      is_switching = false
+      local is_inserting = vim.api.nvim_get_mode().mode:find("^[iR]") ~= nil
+
+      local is_due = is_switch_due and is_focused and not is_inserting
+
+      is_switch_due = false
+      if is_due then
+        start_switch()
+      end
+    end
+
+    -- Once when a switch that worked stops working: the user would go on typing commands in Hangul. One that never
+    -- worked is a tool installed but not used, except on macOS, where there is no other.
+    local function report_failure(program, res)
+      if not has_worked and not mac then
+        return
+      end
+
+      has_worked = false
+      vim.notify_once(
+        ("The input method was not switched to English (%s, exit code %d): %s"):format(
+          vim.fs.basename(program),
+          res.code,
+          vim.trim(res.stderr or "")
+        ),
+        vim.log.levels.WARN,
+        { title = "Korean input" }
+      )
+    end
+
     -- The last working command runs first; a failing one hands over to the next.
-    local function switch(i, left)
+    switch = function(i, left, first_failure)
       local cmd = cmds[i]
 
       local function done(res)
         if res.code == 0 then
           chosen = i
+          has_worked = true
         else
           if win then
             require("features.util.windows.ime_helper").report_exit(
-              vim.fs.basename(cmd[1]) .. " " .. (cmd[2] or ""),
+              vim.fs.basename(cmd.program) .. " " .. (cmd.argv[2] or ""),
               res
             )
           end
 
           if left > 1 then
-            switch(i % #cmds + 1, left - 1)
-          elseif mac then
-            local why = vim.trim(res.stderr or "")
+            indicator.switch_finished(false)
 
-            vim.notify_once(
-              ("The input source was not switched to English (exit code %d): %s"):format(res.code, why),
-              vim.log.levels.WARN,
-              { title = "Korean input" }
-            )
+            return switch(i % #cmds + 1, left - 1, first_failure or res)
+          end
+
+          if not win then
+            report_failure(cmds[chosen].program, first_failure or res)
           end
         end
 
-        indicator.switch_finished()
+        indicator.switch_finished(res.code == 0)
+        finish_switch()
       end
 
       indicator.switch_started()
       local ok, err = pcall(
         vim.system,
-        cmd,
-        { stdout = false, stderr = win or mac, text = true, timeout = SWITCH_TIMEOUT_MS },
+        cmd.argv,
+        { stdout = false, text = true, timeout = SWITCH_TIMEOUT_MS },
         vim.schedule_wrap(done)
       )
 
@@ -107,9 +160,7 @@ function M.setup()
           return
         end
 
-        if #cmds > 0 then
-          switch(chosen, #cmds)
-        end
+        start_switch()
       end,
     })
   end

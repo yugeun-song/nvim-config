@@ -1,5 +1,7 @@
 local M = {}
 
+local ibus = require("features.editor.korean_input.ibus")
+
 -- Over SSH these tools would act on the remote host's IME.
 function M.remote()
   return (vim.env.SSH_CONNECTION or "") ~= "" or (vim.env.SSH_TTY or "") ~= ""
@@ -9,6 +11,7 @@ end
 -- same name could come first on PATH and macOS protects /usr/bin.
 local OSASCRIPT = "/usr/bin/osascript"
 local MACOS_PROBE_TIMEOUT_MS = 5000
+local BUS_TIMEOUT_MS = 500
 
 local function jxa(script)
   return { OSASCRIPT, "-l", "JavaScript", "-e", script }
@@ -92,7 +95,73 @@ function M.macos_sources()
   return { current = current, english = english }
 end
 
--- Installed switch commands, preferred first. opts.build = false: never start the Windows helper's build.
+-- Switches the Windows keyboard layout.
+local IM_SELECT = { program = "im-select.exe", argv = { "im-select.exe", "1033" } }
+
+-- The variables that name a session's input method. GLFW_IM_MODULE is not one: it says "ibus" for fcitx5 too.
+local SETTINGS = { "XMODIFIERS", "GTK_IM_MODULE", "QT_IM_MODULE" }
+
+local function is_ibus_set()
+  for _, name in ipairs(SETTINGS) do
+    local value = vim.env[name] or ""
+
+    if value:find("fcitx", 1, true) then
+      return false
+    elseif value:find("ibus", 1, true) then
+      return true
+    end
+  end
+end
+
+-- Whether IBus runs and fcitx5 does not. The session bus is asked, not fcitx5-remote, which would start fcitx5.
+local function is_only_ibus_running()
+  local ok, res = pcall(function()
+    return vim
+      .system({
+        "dbus-send",
+        "--session",
+        "--print-reply",
+        "--dest=org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus.ListNames",
+      }, { text = true, timeout = BUS_TIMEOUT_MS })
+      :wait()
+  end)
+
+  if not ok or res.code ~= 0 then
+    return false
+  end
+
+  -- fcitx5 takes IBus' name as well.
+  return res.stdout:find('"org.freedesktop.IBus"', 1, true) ~= nil
+    and res.stdout:find('"org.fcitx.Fcitx5"', 1, true) == nil
+end
+
+local ibus_session = nil
+
+-- Whether IBus is this session's input method: the settings name it, or without any, only IBus runs or is installed.
+-- fcitx5 goes first where that leaves both. In an IBus session fcitx5-remote must not run at all: D-Bus starts fcitx5
+-- for it, which ends IBus.
+local function is_ibus_session()
+  if ibus_session == nil then
+    if vim.fn.executable("ibus") == 0 then
+      ibus_session = false
+    else
+      ibus_session = is_ibus_set()
+    end
+
+    if ibus_session == nil and vim.fn.executable("fcitx5-remote") == 1 then
+      ibus_session = is_only_ibus_running()
+    elseif ibus_session == nil then
+      ibus_session = vim.fn.executable("fcitx-remote") == 0
+    end
+  end
+
+  return ibus_session
+end
+
+-- Installed switch commands, preferred first, each { program, argv }. opts.build = false: never start the Windows
+-- helper's build.
 function M.english_commands(opts)
   if M.remote() then
     return {}
@@ -101,35 +170,34 @@ function M.english_commands(opts)
   local candidates
 
   if vim.fn.has("mac") == 1 then
-    candidates = { jxa(MACOS_SWITCH_JXA) }
+    candidates = { { program = OSASCRIPT, argv = jxa(MACOS_SWITCH_JXA) } }
   elseif vim.fn.has("win32") == 1 then
     -- windows_ime_helper turns the IME to its English mode and keeps the keyboard layout; im-select.exe switches
     -- layouts.
     local ime_helper = require("features.util.windows.ime_helper").path(opts)
 
-    candidates = { { "im-select.exe", "1033" } }
+    candidates = { IM_SELECT }
     if ime_helper then
-      table.insert(candidates, 1, { ime_helper, "ime-english" })
+      table.insert(candidates, 1, { program = ime_helper, argv = { ime_helper, "ime-english" } })
     end
   elseif vim.fn.has("wsl") == 1 then
     if require("features.editor.korean_input.wsl_bridge").resolve() then
       return {}
     end
 
-    candidates = { { "im-select.exe", "1033" } }
+    candidates = { IM_SELECT }
+  elseif is_ibus_session() then
+    candidates = { { program = "ibus", argv = ibus.switch_command() } }
   else
-    local fcitx = { { "fcitx5-remote", "-c" }, { "fcitx-remote", "-c" } }
-    local ibus = { { "ibus", "engine", vim.g.ibus_english_engine or "xkb:us::eng" } }
-
-    if (vim.env.XMODIFIERS or ""):find("ibus") then
-      candidates = vim.list_extend(ibus, fcitx)
-    else
-      candidates = vim.list_extend(fcitx, ibus)
-    end
+    candidates = {
+      { program = "fcitx5-remote", argv = { "fcitx5-remote", "-c" } },
+      { program = "fcitx-remote", argv = { "fcitx-remote", "-c" } },
+      { program = "ibus", argv = ibus.switch_command() },
+    }
   end
 
   return vim.tbl_filter(function(cmd)
-    return vim.fn.executable(cmd[1]) == 1
+    return vim.fn.executable(cmd.program) == 1
   end, candidates)
 end
 
@@ -140,9 +208,9 @@ local PROBES = {
   ibus = { "ibus", "engine" },
 }
 
--- Whether cmd's input method answers; nil when it cannot be asked.
-function M.answers(cmd)
-  local probe = PROBES[cmd[1]]
+-- Whether program's input method answers; nil when it cannot be asked.
+function M.answers(program)
+  local probe = PROBES[program]
 
   if not probe then
     return nil
@@ -167,8 +235,9 @@ function M.caps_led()
   return vim.fn.glob("/sys/class/leds/input*::capslock/brightness", true, true)[1]
 end
 
--- What the statusline reads: im = { cmd, hangul(stdout), signals = a command that prints when to ask } and Caps Lock as a sysfs LED node (caps); or both from one
--- watcher printing <caps><ime>, a command of its own (watch_command) or Windows' helper (watch).
+-- What the statusline reads. Linux: Caps Lock from a sysfs LED node (caps), and the IME by asking
+-- (im = { cmd, hangul(stdout), signals = a command that prints when to ask }) or from IBus' own bus (ibus = true).
+-- Elsewhere both from one watcher printing <caps><ime>, a command of its own (watch_command) or Windows' helper (watch).
 function M.indicators()
   if M.remote() then
     return {}
@@ -194,19 +263,32 @@ function M.indicators()
     return {}
   end
 
+  local caps = M.caps_led()
+
+  if is_ibus_session() then
+    return { ibus = ibus.can_watch() or nil, caps = caps }
+  end
+
   local im = nil
 
   if vim.fn.executable("fcitx5-remote") == 1 then
     im = {
       cmd = { "fcitx5-remote", "-n" },
       hangul = function(out)
-        return vim.trim(out) == "hangul"
+        local name = vim.trim(out)
+
+        -- fcitx5 names none while no window it serves has the focus.
+        if name == "" then
+          return nil
+        end
+
+        return name == "hangul"
       end,
       signals = vim.fn.executable("dbus-monitor") == 1 and FCITX5_SIGNALS or nil,
     }
   end
 
-  return { im = im, caps = M.caps_led() }
+  return { im = im, caps = caps }
 end
 
 return M

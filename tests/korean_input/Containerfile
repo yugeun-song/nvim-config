@@ -1,0 +1,4 @@
+# The programs tests/korean_input/run.sh drives: real IBus and fcitx5 with their Hangul engines, and Neovim.
+FROM docker.io/library/archlinux:latest
+RUN pacman -Syu --noconfirm --needed neovim ibus ibus-hangul fcitx5 fcitx5-hangul python-gobject dbus procps-ng \
+  xorg-server-xvfb && dbus-uuidgen >/etc/machine-id && useradd -m tester

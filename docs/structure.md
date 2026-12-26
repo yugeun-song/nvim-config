@@ -43,9 +43,9 @@ nvim-config/
 ├── native/                      windows_ime_helper.c, windows_wsl_bridge.c and their .clang-format
 ├── scripts/                     check_repository.lua, update_credits.lua, reset_to_fresh_clone.lua, open-at.lua,
 │                                wsl.lua, alive_lsp_over_stdio.lisp
-├── tests/                       containers/ (by hand, Linux host), managed_paths/, msvc_compile_database/,
-│                                windows_ime_helper/, windows_wsl_bridge/, focus_events/, config_fuzz/,
-│                                code_navigation/
+├── tests/                       containers/ and korean_input/ (Linux host),
+│                                managed_paths/, msvc_compile_database/, windows_ime_helper/, windows_wsl_bridge/,
+│                                focus_events/, config_fuzz/, code_navigation/
 └── docs/                        this documentation; docs/features/ has one page per category, agent-guide.md the
                                  agents' guide to this repository, agent-rules.md the rules that the author's repositories share
 ```
@@ -74,7 +74,7 @@ A spec and its code share a path: `lua/plugins/<category>/<name>.lua` has its co
 | Spec | Code |
 |---|---|
 | `plugins/ui/statusline.lua` | `features/ui/statusline.lua` |
-| `plugins/editor/korean_input.lua` | `features/editor/korean_input/` (`init.lua`, `backends.lua`, `indicator.lua`) |
+| `plugins/editor/korean_input.lua` | `features/editor/korean_input/` (`init.lua`, `backends.lua`, `indicator.lua`, `ibus.lua`, `wsl_bridge.lua`) |
 | `plugins/lang/c.lua` | `features/lang/c/` (indentation, coding style, `#include` gf, clangd, its configuration and its answers held to the files and the program as they are, compile databases, cscope, what the project's indexes and files say of a name, all `#if` branches, macro bodies, MSVC) |
 | `plugins/lang/asm.lua` | `features/lang/asm/` (colours; `gd`, `gr` and `K` in assembler and inline assembly: what the file defines, what it includes, the rest of the project; the second clangd and what it says of the preprocessor) |
 | `plugins/dap/core.lua` | `features/dap/core/` (`init.lua`, `launch_configurations.lua`, `session_panels.lua` (what a session's events do to the panels), `commands.lua` (`:Dbg...`), `sessions/`, `panels/`) |

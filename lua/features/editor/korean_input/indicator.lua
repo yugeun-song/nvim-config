@@ -11,6 +11,8 @@ local CAPS_INTERVAL_MS = 50
 local IME_INTERVAL_MS = 100
 local IME_INTERVAL_WITH_SIGNALS_MS = 1000
 local FIND_CAPS_INTERVAL_MS = 1000
+-- An input method that hangs counts as one that does not answer: no mark, rather than the last one.
+local IME_TIMEOUT_MS = 1000
 
 local backends = require("features.editor.korean_input.backends")
 local sources = backends.indicators()
@@ -161,7 +163,7 @@ read_im = function()
     signalled = false
   end
 
-  local ok = pcall(vim.system, im.cmd, { text = true }, vim.schedule_wrap(on_exit))
+  local ok = pcall(vim.system, im.cmd, { text = true, timeout = IME_TIMEOUT_MS }, vim.schedule_wrap(on_exit))
 
   if not ok then
     im_busy = false
@@ -180,14 +182,21 @@ local function on_signal(data)
   end
 end
 
+local ibus_watcher = sources.ibus and require("features.editor.korean_input.ibus").new_watcher(set_im) or nil
+
 function M.switch_started()
   switching = switching + 1
   generation = generation + 1
 end
 
-function M.switch_finished()
+function M.switch_finished(is_english)
   switching = math.max(switching - 1, 0)
   generation = generation + 1
+
+  if ibus_watcher and is_english then
+    ibus_watcher.switched_to_english()
+  end
+
   read_im()
 end
 
@@ -277,7 +286,7 @@ local function watch_both()
 end
 
 local has_caps = caps_path ~= nil or watch_command ~= nil or both ~= nil
-local has_im = im ~= nil or watch_command ~= nil or both ~= nil
+local has_im = im ~= nil or ibus_watcher ~= nil or watch_command ~= nil or both ~= nil
 
 function M.start()
   if not has_im and not has_caps then
@@ -311,6 +320,9 @@ function M.start()
     end
 
     start_watcher(watch_command, on_pair, clear_marks)
+    if ibus_watcher then
+      ibus_watcher.start()
+    end
 
     if both then
       watch_both()
@@ -327,13 +339,17 @@ function M.start()
       im_timer:stop()
     end
 
+    if ibus_watcher then
+      ibus_watcher.stop()
+    end
+
     if both then
       watcher_bridge().send("p")
     elseif watcher then
       local ended = watcher
 
       watcher = nil
-      ended:kill("sigterm")
+      ended:kill("sigkill")
     end
   end
 
