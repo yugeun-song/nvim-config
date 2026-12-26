@@ -9,6 +9,8 @@
 -- the background.
 local M = {}
 
+local json_file = require("features.util.json_file")
+local is_local_drive_path = require("features.util.path_variable").is_local_drive_path
 local uv = vim.uv
 local FILE = require("features.util.storage").path("state", "msvc_developer_environment.json")
 local RECHECK_NONE = 24 * 3600
@@ -69,13 +71,6 @@ local SINGLE_DIR_VARS = {
   universalcrtsdkdir = true,
 }
 
-local function is_local_drive_path(path)
-  return type(path) == "string"
-    and path:match("^%a:[/\\]") ~= nil
-    and not path:find(":", 3, true)
-    and not path:find("[%z\1-\31\127]")
-end
-
 local function allowed_var(name)
   if type(name) ~= "string" or name == "" then
     return false
@@ -125,30 +120,11 @@ end
 local capturing = false
 
 local function read()
-  local f = io.open(FILE, "rb")
-
-  if not f then
-    return nil
-  end
-
-  local text = f:read("*a")
-
-  f:close()
-
-  local ok, data = pcall(vim.json.decode, text)
-
-  return ok and type(data) == "table" and data or nil
+  return json_file.read(FILE)
 end
 
 local function write(data)
-  local tmp = ("%s.%d.tmp"):format(FILE, vim.fn.getpid())
-
-  vim.fn.mkdir(vim.fs.dirname(FILE), "p")
-  if pcall(vim.fn.writefile, { vim.json.encode(data) }, tmp) then
-    if not uv.fs_rename(tmp, FILE) then
-      os.remove(tmp)
-    end
-  end
+  json_file.write(FILE, data)
 end
 
 M.read = read

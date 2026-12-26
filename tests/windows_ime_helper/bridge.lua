@@ -1,6 +1,7 @@
--- lua/features/util/windows/ime_helper.lua's own checks, with no helper process involved: what it accepts
--- from a watcher, which files it takes for its build, how it reads an exit status, how it reports, and that it does
--- nothing at all off Windows.
+-- The checks of lua/features/util/windows/ime_helper.lua and of what it is built on (native_program.lua,
+-- input_state_watcher.lua, failure_reports.lua), with no helper process involved: what it accepts from a watcher, which
+-- files it takes for its build, how it reads an exit status, how it reports, and that it does nothing at all off
+-- Windows.
 --   nvim -l tests/windows_ime_helper/bridge.lua      (any system)
 local script = vim.fs.normalize(vim.fn.fnamemodify(arg[0], ":p"))
 local repo = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(script)))
@@ -34,7 +35,7 @@ local function check(ok, what)
   print((ok and "PASS " or "FAIL ") .. what)
 end
 
-local accept = ime_helper._accept_output
+local accept = require("features.util.windows.input_state_watcher").accept_output
 local lines, rest, why
 
 lines, rest, why = accept("", "10\n")
@@ -89,7 +90,7 @@ check(
   "a build that does not exist"
 )
 
-local describe = ime_helper._describe
+local describe = require("features.util.windows.native_program").describe
 
 check(describe({ code = 0 }):find("exit 0", 1, true) ~= nil, "exit 0")
 check(describe({ code = 3221225781 }):find("a DLL it imports is missing", 1, true) ~= nil, "a missing DLL is named")

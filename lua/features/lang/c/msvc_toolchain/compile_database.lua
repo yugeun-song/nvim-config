@@ -17,6 +17,7 @@
 -- stdpath("state")/nvim-config/msvc_compile_database.log.
 local M = {}
 
+local json_file = require("features.util.json_file")
 local uv = vim.uv
 local storage = require("features.util.storage")
 local steps = require("features.util.steps")
@@ -49,24 +50,11 @@ local function mtime(path)
 end
 
 local function read_state()
-  local f = io.open(STATE, "rb")
-
-  if not f then
-    return {}
-  end
-
-  local text = f:read("*a")
-
-  f:close()
-
-  local ok, data = pcall(vim.json.decode, text)
-
-  return ok and type(data) == "table" and data or {}
+  return json_file.read(STATE) or {}
 end
 
 local function write_state(data)
-  vim.fn.mkdir(vim.fs.dirname(STATE), "p")
-  pcall(vim.fn.writefile, { vim.json.encode(data) }, STATE)
+  json_file.write(STATE, data)
 end
 
 local project_for_dir = {}

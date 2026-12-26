@@ -98,167 +98,27 @@ function M.resolve()
   return cfg, nil
 end
 
-local function accept_output(pending, data)
-  local lines = {}
-  local text = (pending or "") .. (data or "")
-  local start = 1
+local reports = require("features.util.failure_reports").new("wsl_ime_bridge")
 
-  while true do
-    local stop = text:find("\n", start, true)
+M.report = reports.add
+M.reports = reports.list
 
-    if not stop then
-      break
-    end
+local watcher = require("features.util.windows.input_state_watcher").new({
+  command = function()
+    local cfg = M.resolve()
 
-    local line = text:sub(start, stop - 1)
+    return cfg and { cfg.exe, "wsl-watch-input-state", cfg.ui_pid } or nil
+  end,
+  report = M.report,
+  describe = function(res)
+    return "exit " .. tostring(res.code)
+  end,
+})
 
-    if not line:match("^[01][01]$") then
-      return lines, "", "wsl-watch-input-state: unexpected output"
-    end
-
-    lines[#lines + 1] = line
-    start = stop + 1
-  end
-
-  local rest = text:sub(start)
-
-  if #rest > 64 then
-    return lines, "", "wsl-watch-input-state: output without line ends"
-  end
-
-  return lines, rest, nil
-end
-
-local reports = {}
-local reported = {}
-
-local function notify_later(message, level)
-  local function show()
-    vim.notify(message, level, { title = "wsl_ime_bridge" })
-  end
-
-  vim.schedule(function()
-    if vim.g.did_very_lazy then
-      return show()
-    end
-
-    vim.api.nvim_create_autocmd("User", {
-      pattern = "VeryLazy",
-      once = true,
-      callback = function()
-        vim.schedule(show)
-      end,
-    })
-  end)
-end
-
-function M.report(message, level)
-  if type(message) ~= "string" or message == "" then
-    return
-  end
-
-  message = message:sub(1, 500)
-  reports[#reports + 1] = os.date("%H:%M:%S ") .. message
-  if #reports > 20 then
-    table.remove(reports, 1)
-  end
-
-  if not reported[message] then
-    reported[message] = true
-    notify_later(message, level or vim.log.levels.WARN)
-  end
-end
-
-function M.reports()
-  return vim.deepcopy(reports)
-end
-
-local watcher, watch_failure
-
-function M.watch(on_data)
-  local cfg = M.resolve()
-
-  if not cfg then
-    return nil
-  end
-
-  if watcher and not watcher:is_closing() then
-    return watcher
-  end
-
-  local pending = ""
-  local said = ""
-  local proc
-
-  local function reject(why)
-    watch_failure = why
-    pending = ""
-    M.report("windows_ime_helper " .. why)
-    if proc and not proc:is_closing() then
-      pcall(proc.kill, proc, 15)
-    end
-  end
-
-  local is_spawned, started = pcall(vim.system, { cfg.exe, "wsl-watch-input-state", cfg.ui_pid }, {
-    stdin = true,
-    stderr = function(_, data)
-      if data then
-        said = (said .. data):sub(-4096)
-      end
-    end,
-    text = true,
-    stdout = function(_, data)
-      if not data then
-        return
-      end
-
-      local lines, rest, why = accept_output(pending, data)
-
-      pending = rest
-      for _, line in ipairs(lines) do
-        on_data(line)
-      end
-
-      if why then
-        reject(why)
-      elseif #lines > 0 then
-        watch_failure = nil
-      end
-    end,
-  }, function(res)
-    pending = ""
-    watcher = nil
-    if res.code ~= 0 and res.signal ~= 15 and not watch_failure then
-      local first = vim.trim(said):match("[^\r\n]+")
-
-      watch_failure = ("wsl-watch-input-state: exit %s%s"):format(tostring(res.code), first and (": " .. first) or "")
-      M.report("windows_ime_helper " .. watch_failure)
-    end
-  end)
-
-  if not is_spawned then
-    M.report("windows_ime_helper wsl-watch-input-state: could not start: " .. tostring(started))
-  end
-
-  proc = is_spawned and started or nil
-  watcher = proc
-
-  return watcher
-end
-
-function M.send(cmd)
-  if (cmd ~= "e" and cmd ~= "p" and cmd ~= "r") or not watcher or watcher:is_closing() then
-    return false
-  end
-
-  return (pcall(watcher.write, watcher, cmd))
-end
-
-function M.watch_failure()
-  return watch_failure
-end
+M.watch = watcher.watch
+M.send = watcher.send
+M.watch_failure = watcher.failure
 
 M._validate_env = validate_env
-M._accept_output = accept_output
 
 return M

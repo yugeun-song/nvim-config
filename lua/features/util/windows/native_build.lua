@@ -3,6 +3,7 @@
 -- reads them only in their tests' static checks (tests/<program>/run.ps1).
 local M = {}
 
+local is_local_drive_path = require("features.util.path_variable").is_local_drive_path
 local uv = vim.uv
 
 -- The repository is what comes before this file's lua/ directory, at whatever depth the module sits.
@@ -17,13 +18,6 @@ local TEST_SWITCHES = {
   ["unit.c"] = { "/nologo", "/W4", "/fsanitize=address", "/Zi", "/Od" },
   ["fuzz.c"] = { "/nologo", "/W3", "/fsanitize=fuzzer", "/fsanitize=address", "/Zi", "/Od" },
 }
-
-local function is_local_drive_path(path)
-  return type(path) == "string"
-    and path:match("^%a:[/\\]") ~= nil
-    and not path:find(":", 3, true)
-    and not path:find("[%z\1-\31\127]")
-end
 
 local function sanitize_dir_list(value)
   if type(value) ~= "string" or value == "" then

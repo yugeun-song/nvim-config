@@ -16,6 +16,7 @@
 -- packages is that program instead, so it starts without cmd.exe, with the same arguments and DLL search order.
 local M = {}
 
+local json_file = require("features.util.json_file")
 local uv = vim.uv
 local path_variable = require("features.util.path_variable")
 local FILE = require("features.util.storage").path("cache", "executable_lookup_cache.json")
@@ -153,19 +154,7 @@ end
 -- The lookups run in fast event contexts too (vim.system() resolves its program there), where no Vimscript
 -- function may be called: io, luv and vim.json only, until save() runs on the main loop.
 local function read_disk()
-  local f = io.open(FILE, "rb")
-
-  if not f then
-    return {}
-  end
-
-  local text = f:read("*a")
-
-  f:close()
-
-  local ok, data = pcall(vim.json.decode, text)
-
-  return ok and type(data) == "table" and data or {}
+  return json_file.read(FILE) or {}
 end
 
 local function entry_for(path)
@@ -237,14 +226,7 @@ local function save()
     disk[paths[i]] = nil
   end
 
-  local tmp = ("%s.%d.tmp"):format(FILE, vim.fn.getpid())
-
-  vim.fn.mkdir(vim.fs.dirname(FILE), "p")
-  if pcall(vim.fn.writefile, { vim.json.encode(disk) }, tmp) then
-    if not uv.fs_rename(tmp, FILE) then
-      os.remove(tmp)
-    end
-  end
+  json_file.write(FILE, disk)
 end
 
 local function is_runnable(path)

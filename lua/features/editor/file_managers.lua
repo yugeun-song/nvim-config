@@ -27,6 +27,8 @@
 -- and to docs/features/editor.md, docs/dependencies.md and docs/keymaps.md.
 local M = {}
 
+local json_file = require("features.util.json_file")
+
 local TITLE = "Open Folder"
 local PROBE_TIMEOUT_MS = 2000
 
@@ -203,37 +205,13 @@ local function read_probe_disk()
     return probe_disk
   end
 
-  probe_disk = {}
-
-  local f = io.open(probe_cache_file(), "rb")
-
-  if not f then
-    return probe_disk
-  end
-
-  local text = f:read("*a")
-
-  f:close()
-
-  local ok, data = pcall(vim.json.decode, text)
-
-  if ok and type(data) == "table" then
-    probe_disk = data
-  end
+  probe_disk = json_file.read(probe_cache_file()) or {}
 
   return probe_disk
 end
 
 local function write_probe_disk(data)
-  local path = probe_cache_file()
-  local tmp = ("%s.%d.tmp"):format(path, vim.fn.getpid())
-
-  vim.fn.mkdir(vim.fs.dirname(path), "p")
-  if pcall(vim.fn.writefile, { vim.json.encode(data) }, tmp) then
-    if not vim.uv.fs_rename(tmp, path) then
-      os.remove(tmp)
-    end
-  end
+  json_file.write(probe_cache_file(), data)
 end
 
 local function binary_stamp(exe, st)

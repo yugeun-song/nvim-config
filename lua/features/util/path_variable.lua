@@ -128,4 +128,12 @@ function M.clean_environment()
   end
 end
 
+-- Windows: an absolute path on a drive letter, with no device or network path, alternate data stream or control character.
+function M.is_local_drive_path(path)
+  return type(path) == "string"
+    and path:match("^%a:[/\\]") ~= nil
+    and not path:find(":", 3, true)
+    and not path:find("[%z\1-\31\127]")
+end
+
 return M

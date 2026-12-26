@@ -224,10 +224,11 @@ for _, bad in ipairs({
   check(ime_wsl_bridge._validate_env(bad[1], bad[2], bad[3]) == nil, ("refuses IME env %s / %s"):format(bad[2], bad[3]))
 end
 
-local lines, rest, why = ime_wsl_bridge._accept_output("", "10\n")
+local accept_output = require("features.util.windows.input_state_watcher").accept_output
+local lines, rest, why = accept_output("", "10\n")
 
 check(#lines == 1 and lines[1] == "10" and rest == "" and not why, "IME accept_output valid line")
-lines, rest, why = ime_wsl_bridge._accept_output("", "bad\n")
+lines, rest, why = accept_output("", "bad\n")
 check(why ~= nil and rest == "", "IME accept_output rejects invalid line")
 
 -- 5. Zero-cost checks off Windows.

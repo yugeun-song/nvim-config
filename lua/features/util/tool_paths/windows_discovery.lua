@@ -9,6 +9,7 @@
 -- lua/features/util/tool_paths/init.lua offers it, nothing applies it.
 local M = {}
 
+local json_file = require("features.util.json_file")
 local uv = vim.uv
 local FILE = require("features.util.storage").path("state", "windows_program_discovery.json")
 
@@ -79,19 +80,7 @@ local function program_in(dir, name)
 end
 
 function M.read()
-  local f = io.open(FILE, "rb")
-
-  if not f then
-    return nil
-  end
-
-  local text = f:read("*a")
-
-  f:close()
-
-  local ok, data = pcall(vim.json.decode, text)
-
-  return ok and type(data) == "table" and data or nil
+  return json_file.read(FILE)
 end
 
 local function as_list(v)
@@ -235,14 +224,8 @@ function M.run(names, cb)
       end
 
       local result = { when = os.time(), found = found, missing_path = missing_from_process(raw) }
-      local tmp = ("%s.%d.tmp"):format(FILE, uv.os_getpid())
 
-      vim.fn.mkdir(vim.fs.dirname(FILE), "p")
-      if pcall(vim.fn.writefile, { vim.json.encode(result) }, tmp) then
-        if not uv.fs_rename(tmp, FILE) then
-          os.remove(tmp)
-        end
-      end
+      json_file.write(FILE, result)
 
       cb(result)
     end)
