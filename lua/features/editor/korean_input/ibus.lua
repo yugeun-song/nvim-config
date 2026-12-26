@@ -171,6 +171,7 @@ function M.new_watcher(on_mode)
         watcher.start()
       end
     end, restart_delay)
+
     restart_delay = math.min(restart_delay * 2, MAX_RESTART_DELAY_MS)
   end
 
