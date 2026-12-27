@@ -405,6 +405,8 @@ check(
   "caps_led falls back to non-input* platform or HID LED node"
 )
 
+check(not backends.answers_from_memory(generic_brightness), "another driver's LED is read in the background")
+
 if not WIN then
   local input_led = vim.fs.joinpath(leds_dir, "input4::capslock")
   local input_brightness = vim.fs.joinpath(input_led, "brightness")
@@ -415,6 +417,8 @@ if not WIN then
     vim.fs.normalize(backends.caps_led(leds_dir) or "") == vim.fs.normalize(input_brightness),
     "caps_led prioritizes input*::capslock when multiple LED nodes exist"
   )
+
+  check(backends.answers_from_memory(input_brightness), "a keyboard's own LED is read at once")
 end
 
 local qemu_user = require("features.dap.qemu.user_mode")

@@ -122,7 +122,7 @@ Korean input without leaving Normal mode in Hangul.
   | Windows | one `windows_ime_helper watch-input-state` process reports both on each change | |
   | WSL | one host `windows_ime_helper wsl-watch-input-state` process reports both on each change | |
 
-  The statusline is redrawn as soon as a mark changes. fcitx5's signal is the one that updates its tray icon, read through `dbus-monitor` with a match that lets only this signal through, so no typed text is seen. Without a tray (or `dbus-monitor`) fcitx5 sends none; then `fcitx5-remote` is asked every 100 ms instead, without a tray from the first change on.
+  The statusline is redrawn as soon as a mark changes. fcitx5's signal is the one that updates its tray icon, read through `dbus-monitor` with a match that lets only this signal through, so no typed text is seen. Without a tray (or `dbus-monitor`) fcitx5 sends none; then `fcitx5-remote` is asked every 100 ms instead. `dbus-send` tells whether there is a tray, at the start and whenever Neovim regains the focus; in between, the first change without a signal does.
 
   IBus tells its engine and mode through signals on its own bus, read by one `dbus-monitor` while Neovim has the focus. That bus carries typed keys too; the matches let only the engine's and the mode's signals through. ibus-hangul cannot be asked for its mode, so the mark is empty from the start of Neovim until the mode first changes.
 

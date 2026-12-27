@@ -6,7 +6,7 @@ local uv = vim.uv
 
 -- The LED has no change event an ordinary account may read, but reading it takes microseconds. fcitx5 is asked when it
 -- signals a change; the timer, which starts a process each time, only catches what no signal announced, and runs fast
--- where none come (without a tray), which the first change shows.
+-- where none come (without a tray).
 local CAPS_INTERVAL_MS = 50
 local IME_INTERVAL_MS = 100
 local IME_INTERVAL_WITH_SIGNALS_MS = 1000
@@ -76,35 +76,66 @@ local function find_caps()
   end)
 end
 
-local function read_caps()
+-- brightness is what the LED's file holds, nil when it could not be read. 0 is off; the value for on depends on the
+-- driver.
+local function show_caps(brightness)
+  if not brightness then
+    caps_path = nil
+
+    return find_caps()
+  end
+
+  local on = (tonumber(brightness) or 0) > 0
+
+  if on ~= (state.caps ~= "") then
+    vim.schedule(function()
+      set_caps(on)
+    end)
+  end
+end
+
+local function read_caps_at_once(path)
+  local fd = uv.fs_open(path, "r", 438)
+  local brightness = fd and uv.fs_read(fd, 8, 0)
+
+  if fd then
+    uv.fs_close(fd)
+  end
+
+  show_caps(brightness)
+end
+
+local function read_caps_in_background(path)
   if caps_busy then
     return
   end
 
-  if not caps_path then
-    return find_caps()
-  end
-
   caps_busy = true
-  uv.fs_open(caps_path, "r", 438, function(err, fd)
-    if err or not fd then
+  uv.fs_open(path, "r", 438, function(_, fd)
+    if not fd then
       caps_busy = false
-      caps_path = nil
-      find_caps()
 
-      return
+      return show_caps(nil)
     end
 
-    uv.fs_read(fd, 8, 0, function(rerr, data)
+    uv.fs_read(fd, 8, 0, function(_, brightness)
       uv.fs_close(fd)
       caps_busy = false
-      if not rerr then
-        vim.schedule(function()
-          set_caps(data ~= nil and data:find("1") ~= nil)
-        end)
-      end
+      show_caps(brightness)
     end)
   end)
+end
+
+-- Reading in the background wakes the processor five times, reading at once only once. So only an LED that may take long
+-- to answer is read in the background.
+local function read_caps()
+  if not caps_path then
+    find_caps()
+  elseif backends.answers_from_memory(caps_path) then
+    read_caps_at_once(caps_path)
+  else
+    read_caps_in_background(caps_path)
+  end
 end
 
 -- A read overlapping a switch may report the old mode: none starts during one, and an overlapping one reruns.
@@ -122,16 +153,33 @@ local function poll_im()
   end
 end
 
--- A change found after a signal shows that signals come; one found without, that they do not.
-local function learn_from_change()
-  local interval = signalled and IME_INTERVAL_WITH_SIGNALS_MS or IME_INTERVAL_MS
-
+local function set_im_interval(interval)
   if interval ~= im_interval then
     im_interval = interval
     if im_timer and im_timer:is_active() then
       poll_im()
     end
   end
+end
+
+-- Without a tray no signal comes. The first change would show that as well, but it would be found late.
+local function ask_for_tray()
+  if not im or not im.has_tray then
+    return
+  end
+
+  local function on_answer(res)
+    if res.code == 0 and res.stdout:find("boolean false", 1, true) then
+      set_im_interval(IME_INTERVAL_MS)
+    end
+  end
+
+  pcall(vim.system, im.has_tray, { text = true, timeout = IME_TIMEOUT_MS }, vim.schedule_wrap(on_answer))
+end
+
+-- A change found after a signal shows that signals come; one found without, that they do not.
+local function learn_from_change()
+  set_im_interval(signalled and IME_INTERVAL_WITH_SIGNALS_MS or IME_INTERVAL_MS)
 end
 
 read_im = function()
@@ -312,9 +360,10 @@ function M.start()
       read_im()
       poll_im()
       start_watcher(im.signals, on_signal, function()
-        im_interval = IME_INTERVAL_MS
-        poll_im()
+        set_im_interval(IME_INTERVAL_MS)
       end)
+
+      ask_for_tray()
     end
 
     start_watcher(watch_command, on_pair, clear_marks)

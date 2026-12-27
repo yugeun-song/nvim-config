@@ -3,6 +3,7 @@
 # IBus is installed too. No setting names an input method until the end.
 unset XMODIFIERS
 export DISPLAY=:9
+LIGHTS=/sys/class/leds
 
 method() { timeout 1 fcitx5-remote -n 2>/dev/null; }
 method_is() { [ "$(method)" = "$1" ]; }
@@ -31,14 +32,28 @@ count_queries() {
   export PATH="$WORK/bin:$PATH"
 }
 
-# About twice in two seconds: not twenty times, and not never.
-asks_seldom() {
-  local before asked
+queries_in_two_seconds() {
+  local before
   sleep 0.5
   before=$(wc -l <"$WORK/queries")
   sleep 2
-  asked=$(($(wc -l <"$WORK/queries") - before))
+  echo $(($(wc -l <"$WORK/queries") - before))
+}
+
+# About twenty times.
+asks_often() { [ "$(queries_in_two_seconds)" -ge 10 ]; }
+
+# About twice: not twenty times, and not never.
+asks_seldom() {
+  local asked
+  asked=$(queries_in_two_seconds)
   [ "$asked" -ge 1 ] && [ "$asked" -le 4 ]
+}
+
+# light NAME BRIGHTNESS: a Caps Lock light, in place of the kernel's.
+light() {
+  mkdir -p "$LIGHTS/$1"
+  echo "$2" >"$LIGHTS/$1/brightness"
 }
 
 Xvfb "$DISPLAY" >/dev/null 2>&1 &
@@ -65,18 +80,35 @@ expect_choice fcitx5-remote "fcitx5 runs, no setting"
 expect_choice fcitx5-remote "GLFW_IM_MODULE says nothing" GLFW_IM_MODULE=ibus
 expect_choice ibus "XMODIFIERS names IBus" XMODIFIERS=@im=ibus
 open_window
+count_queries
+light input3::capslock 0
 start_neovim
 
 expect_mark en 2 "English shows en"
-hangul_on 2 "Hangul shows 한"
+check "without a tray it asks often from the start" asks_often
+hangul_on 1 "Hangul shows 한"
 leave_insert
 expect_mark en 1 "leaving Insert shows en"
 check "fcitx5 itself is in English" method_is keyboard-us
-hangul_on 1 "Hangul again, sooner without a tray"
+hangul_on 1 "Hangul again"
 focus Lost
 focus Gained
 expect_mark en 2 "regaining the focus shows en"
 check "and switched fcitx5" method_is keyboard-us
+
+light input3::capslock 1
+expect_mark EN 1 "Caps Lock on shows EN"
+light input3::capslock 0
+expect_mark en 1 "Caps Lock off shows en"
+rm -r "$LIGHTS/input3::capslock"
+light input7::capslock 1
+expect_mark EN 3 "a keyboard plugged in again has another light: EN"
+rm -r "$LIGHTS/input7::capslock"
+expect_mark en 3 "without a light: en"
+light platform::capslock 255
+expect_mark EN 3 "another driver's light, 255 when on: EN"
+light platform::capslock 0
+expect_mark en 1 "and off: en"
 hangul_on 2 "Hangul before the faults"
 
 pkill -STOP -x fcitx5
@@ -115,7 +147,6 @@ python "$HERE/fcitx5_tray.py" "$WORK/has_icon" &
 start_fcitx5
 wait_until 5 test -e "$WORK/has_icon" || stop "fcitx5 did not find the tray"
 open_window
-count_queries
 start_neovim
 expect_mark en 2 "with a tray: English shows en"
 check "it asks seldom from the start" asks_seldom

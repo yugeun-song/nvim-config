@@ -144,19 +144,23 @@ local function use_wsl_host()
   return true
 end
 
+-- Asks the session bus itself, which starts no program.
+local function bus_query(method, argument)
+  return {
+    "dbus-send",
+    "--session",
+    "--print-reply",
+    "--dest=org.freedesktop.DBus",
+    "/org/freedesktop/DBus",
+    "org.freedesktop.DBus." .. method,
+    argument,
+  }
+end
+
 -- Whether IBus runs and fcitx5 does not. The session bus is asked, not fcitx5-remote, which would start fcitx5.
 local function is_only_ibus_running()
   local ok, res = pcall(function()
-    return vim
-      .system({
-        "dbus-send",
-        "--session",
-        "--print-reply",
-        "--dest=org.freedesktop.DBus",
-        "/org/freedesktop/DBus",
-        "org.freedesktop.DBus.ListNames",
-      }, { text = true, timeout = BUS_TIMEOUT_MS })
-      :wait()
+    return vim.system(bus_query("ListNames"), { text = true, timeout = BUS_TIMEOUT_MS }):wait()
   end)
 
   if not ok or res.code ~= 0 then
@@ -262,6 +266,9 @@ local FCITX5_SIGNALS = {
   "type='signal',interface='org.kde.StatusNotifierItem',member='NewIcon'",
 }
 
+-- Prints "boolean true" with a tray. Without one, fcitx5 sends no such signal.
+local HAS_TRAY = bus_query("NameHasOwner", "string:org.kde.StatusNotifierWatcher")
+
 local CAPS_LED_GLOBS = {
   "input*::capslock/brightness",
   "*::capslock/brightness",
@@ -284,8 +291,15 @@ function M.caps_led(leds_root)
   return nil
 end
 
+-- Whether the kernel keeps the LED's state itself, as it does for a keyboard's own (inputN). Another driver may have to
+-- ask its hardware.
+function M.answers_from_memory(caps_led)
+  return caps_led:find("/input%d+::") ~= nil
+end
+
 -- What the statusline reads. Linux: Caps Lock from a sysfs LED node (caps), and the IME by asking
--- (im = { cmd, hangul(stdout), signals = a command that prints when to ask }) or from IBus' own bus (ibus = true).
+-- (im = { cmd, hangul(stdout), signals = a command that prints when to ask, has_tray = one that tells whether signals
+-- come }) or from IBus' own bus (ibus = true).
 -- Elsewhere both from one watcher printing <caps><ime>, a command of its own (watch_command) or Windows' helper (watch).
 function M.indicators()
   if M.remote() then
@@ -339,8 +353,11 @@ function M.indicators()
 
         return name == "hangul"
       end,
-      signals = vim.fn.executable("dbus-monitor") == 1 and FCITX5_SIGNALS or nil,
     }
+
+    if vim.fn.executable("dbus-monitor") == 1 then
+      im.signals, im.has_tray = FCITX5_SIGNALS, HAS_TRAY
+    end
   end
 
   return { im = im, caps = caps }
