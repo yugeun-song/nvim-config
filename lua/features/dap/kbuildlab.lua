@@ -185,25 +185,17 @@ function M.manual(cb, port)
   end)
 end
 
--- The u-boot ELF names the firmware stages without overlapping vmlinux. gdb's DAP loads the program only once
--- attach lands, so this runs from the session, not as a -ex argument.
+-- kbuildlab's command loads u-boot's symbols where u-boot runs, and takes them away while it does not run. gdb's
+-- DAP loads the program only once attach lands, so this runs from the session, not as a -ex argument.
 function M.load_firmware_symbols(session, done)
   done = done or function() end
   local cfg = session and session.config or {}
 
-  if not (cfg.boot == "uboot" and cfg.fwsym and vim.uv.fs_stat(cfg.fwsym)) then
+  if not cfg.fwcmd then
     return done()
   end
 
-  -- Quoted for gdb's argument parser: a path may hold spaces.
-  local quoted = '"' .. cfg.fwsym:gsub("\\", "\\\\"):gsub('"', '\\"') .. '"'
-
-  require("features.dap.core.sessions.gdb_query").run("add-symbol-file " .. quoted .. " -o 0", function(text)
-    -- Only what gdb loaded is removed later (remove-symbol-file at the next boot stage).
-    if text then
-      session.dbg_firmware_symbols = cfg.fwsym
-    end
-
+  require("features.dap.core.sessions.gdb_query").run(cfg.fwcmd, function()
     done()
   end, { session = session })
 end
@@ -267,14 +259,7 @@ function M.arm_kaslr(session)
         dap.listeners.after.event_stopped[key] = function(s)
           if s == session then
             dap.listeners.after.event_stopped[key] = nil
-            -- u-boot is linked at 0, so in the kernel its symbols only rename small
-            -- integers; run-gdb.sh drops them at the same point.
-            if session.dbg_firmware_symbols then
-              session.dbg_firmware_symbols = nil
-              gdbq.run("remove-symbol-file -a 0", status, on)
-            else
-              status()
-            end
+            status()
           end
         end
 

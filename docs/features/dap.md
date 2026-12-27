@@ -30,7 +30,7 @@ Launch, launch to `main`, attach by PID, *Run on QEMU user* and *Attach to a QEM
 ## kbuildlab guests
 
 - `<leader>dq` lists the guests from `kbuildlab attach --list --json` (tree name, architecture, boot mode, KASLR, whether a debugger holds the stub; a busy stub is refused); a guest kbuildlab did not start is attached by picking its registered tree and port. It then asks: attach where the kernel is, or early boot (`:DbgKbuildlabEarly` skips the question), which runs `kearly on` and `kearly bootbreak arm` and continues to the first `head.S` instruction.
-- Each start asks `kbuildlab attach TREE --port N --json` for the gdb, its `-iex` lines, gdbtools, the vmlinux, the target and QEMU's pid, so a replayed configuration follows a guest restarted in another boot mode. A vanished QEMU or a lost connection is announced, and the panels stay.
+- Each start asks `kbuildlab attach TREE --port N --json` for the gdb, its `-iex` lines, gdbtools, the vmlinux, the target, QEMU's pid and the command that loads U-Boot's symbols where U-Boot runs, so a replayed configuration follows a guest restarted in another boot mode. A vanished QEMU or a lost connection is announced, and the panels stay.
 - **Guarded reads.** A read outside guest RAM can take QEMU down, so under `:DbgSafeMem auto` a kbuildlab session checks the address with `monitor gva2gpa` and `gpa2hva` on every core, reads physical-only RAM through `monitor xp`, and refuses a device region or hole. `o` in the hex view reads anyway; `on` and `off` guard every session or none.
 
 ## Session behaviour

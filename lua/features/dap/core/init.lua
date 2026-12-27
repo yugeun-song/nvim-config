@@ -412,7 +412,7 @@ function M.setup()
         -- The ELF's name for it (aarch64, not the kernel's arm64), as for programs.
         config.arch = discover.elf_arch(spec.vmlinux or "") or spec.arch
         config.boot = spec.boot
-        config.fwsym = spec.fwsym
+        config.fwcmd = spec.fwcmd
         config.qemu_pid = spec.pid
         config.gdb_bin = spec.gdb
         config.kaslr_state = spec.kaslr == true and "on" or (spec.kaslr == false and "off" or "unknown")
