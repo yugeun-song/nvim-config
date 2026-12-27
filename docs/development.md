@@ -117,7 +117,7 @@ A failure prints the steps before it and the seed that repeats it. Nothing of th
 | `ibus_settings` | `vim.g.ibus_english_engine`, ibus-hangul's own settings, and which input method is taken with both installed |
 | `ibus_faults` | the engine, `dbus-monitor` or the daemon dies or hangs: the mark goes instead of showing its last value, comes back, a failed switch is told once, and fcitx5 is not started |
 | `ibus_random` | random keys, mode changes, focus changes and faults for 45 s: the mark may be empty, never wrong. `--seed` repeats a run |
-| `fcitx5` | the mark and the switch, and fcitx5 hanging, dying, or without a focused window |
+| `fcitx5` | the mark and the switch, fcitx5 hanging, dying, or without a focused window, and with a tray how often it is asked |
 
 A small client with the focus stands in for the terminal's window; a real keyboard, terminal and desktop are not part of it. Building the image needs the network, the cases run without it. At the end the image is removed, and the Arch image if the script pulled it; `--keep` keeps both, `--clean` removes them.
 

@@ -19,8 +19,26 @@ open_window() {
 }
 
 hangul_on() {
-  fcitx5-remote -o
+  /usr/bin/fcitx5-remote -o
   expect_mark 한 "$1" "$2"
+}
+
+# From here on, every fcitx5-remote that Neovim starts leaves a line in $WORK/queries.
+count_queries() {
+  mkdir "$WORK/bin"
+  printf '#!/bin/sh\necho asked >>"%s"\nexec /usr/bin/fcitx5-remote "$@"\n' "$WORK/queries" >"$WORK/bin/fcitx5-remote"
+  chmod +x "$WORK/bin/fcitx5-remote"
+  export PATH="$WORK/bin:$PATH"
+}
+
+# About twice in two seconds: not twenty times, and not never.
+asks_seldom() {
+  local before asked
+  sleep 0.5
+  before=$(wc -l <"$WORK/queries")
+  sleep 2
+  asked=$(($(wc -l <"$WORK/queries") - before))
+  [ "$asked" -ge 1 ] && [ "$asked" -le 4 ]
 }
 
 Xvfb "$DISPLAY" >/dev/null 2>&1 &
@@ -50,11 +68,11 @@ open_window
 start_neovim
 
 expect_mark en 2 "English shows en"
-hangul_on 1 "Hangul shows 한"
+hangul_on 2 "Hangul shows 한"
 leave_insert
 expect_mark en 1 "leaving Insert shows en"
 check "fcitx5 itself is in English" method_is keyboard-us
-hangul_on 2 "Hangul again"
+hangul_on 1 "Hangul again, sooner without a tray"
 focus Lost
 focus Gained
 expect_mark en 2 "regaining the focus shows en"
@@ -88,6 +106,32 @@ start_neovim
 hangul_on 2 "the same with XMODIFIERS naming fcitx"
 leave_insert
 expect_mark en 1 "and leaving Insert shows en"
+quit_neovim
+
+# With a tray, fcitx5 signals each switch, and asking it once a second is enough.
+pkill -KILL -x fcitx5
+kill "$window"
+python "$HERE/fcitx5_tray.py" "$WORK/has_icon" &
+start_fcitx5
+wait_until 5 test -e "$WORK/has_icon" || stop "fcitx5 did not find the tray"
+open_window
+count_queries
+start_neovim
+expect_mark en 2 "with a tray: English shows en"
+check "it asks seldom from the start" asks_seldom
+
+for round in 1 2 3 4; do
+  hangul_on 1 "round $round: Hangul shows 한"
+  leave_insert
+  expect_mark en 1 "leaving Insert shows en"
+  check "and it still asks seldom" asks_seldom
+  hangul_on 1 "Hangul before the focus goes"
+  focus Lost
+  focus Gained
+  expect_mark en 1 "regaining the focus shows en"
+  check "and it still asks seldom" asks_seldom
+done
+
 quit_neovim
 check "nothing is left after Neovim" wait_until 2 has_no_monitor
 echo DONE

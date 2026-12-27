@@ -6,7 +6,7 @@ local uv = vim.uv
 
 -- The LED has no change event an ordinary account may read, but reading it takes microseconds. fcitx5 is asked when it
 -- signals a change; the timer, which starts a process each time, only catches what no signal announced, and runs fast
--- where none come (without a tray).
+-- where none come (without a tray), which the first change shows.
 local CAPS_INTERVAL_MS = 50
 local IME_INTERVAL_MS = 100
 local IME_INTERVAL_WITH_SIGNALS_MS = 1000
@@ -111,7 +111,7 @@ end
 local switching, generation = 0, 0
 
 local im_timer = nil
-local im_interval = IME_INTERVAL_MS
+local im_interval = im and im.signals and IME_INTERVAL_WITH_SIGNALS_MS or IME_INTERVAL_MS
 local signalled = false
 
 local read_im
