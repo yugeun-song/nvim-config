@@ -33,12 +33,30 @@ local function named_by_windows()
   return written > 0 and ffi.string(bytes, written) or nil
 end
 
--- %SystemRoot% counts only on a local drive: a share could serve any program.
+-- %SystemRoot% / %windir% / %SystemDrive%\Windows count only on a local drive: a share could serve any program.
 local function named_by_environment()
-  local root = vim.uv.os_getenv("SystemRoot")
+  for _, var in ipairs({ "SystemRoot", "windir" }) do
+    local root = vim.uv.os_getenv(var)
 
-  if root and root:find("^%a:[/\\]") and not root:find(":", 3, true) then
-    return vim.fs.joinpath(root, "System32")
+    if root and root:find("^%a:[/\\]") and not root:find(":", 3, true) then
+      local candidate = vim.fs.joinpath(root, "System32")
+      local st = vim.uv.fs_stat(candidate)
+
+      if not st or st.type == "directory" then
+        return candidate
+      end
+    end
+  end
+
+  local drive = vim.uv.os_getenv("SystemDrive")
+
+  if drive and drive:match("^%a:$") then
+    local candidate = vim.fs.joinpath(drive .. "\\", "Windows", "System32")
+    local st = vim.uv.fs_stat(candidate)
+
+    if st and st.type == "directory" then
+      return candidate
+    end
   end
 end
 

@@ -140,5 +140,5 @@ It needs Visual Studio 2022 or later with the C++ tools and enters a Developer P
 
 - clang-format, `cl /W4 /WX /sdl /analyze`, clang `-Wall -Wextra -Werror` and `--analyze`, and the five cross-target preprocessor guards;
 - `unit.c` (C unit tests, including `CommandLineToArgvW` round-trips) and `test.lua` (Neovim-driven caller/input rejections) under AddressSanitizer;
-- `lua_check.lua` (distro parser, path/argument validators, `wt.exe` base64 escaping, WSL IME bridge env checks, zero-cost Linux/macOS spec checks), which also runs alone on any system: `nvim -l tests/windows_wsl_bridge/lua_check.lua`;
+- `lua_check.lua` (distro parser, path/argument validators, `wt.exe` base64 escaping, WSL IME bridge discovery and container isolation, dynamic path/tool fallbacks, zero-cost Linux/macOS spec checks), which also runs alone on any system: `nvim -l tests/windows_wsl_bridge/lua_check.lua`;
 - `fuzz.c`, a libFuzzer target over the validators and Win32 argument quoting.

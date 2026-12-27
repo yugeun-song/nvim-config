@@ -30,20 +30,82 @@ local function valid_toolkit(dir)
     or nil
 end
 
--- The toolkit: CUDA_PATH (NVIDIA's installer sets it on Windows, Arch's cuda package in /etc/profile.d), else
--- the one nvcc on PATH belongs to.
+-- The toolkit: CUDA_PATH or CUDA_HOME, else nvcc on PATH, else the installed toolkit under NVIDIA's or the
+-- distribution's standard root (verified by include/cuda_runtime.h).
+function M._discover_toolkit(opts)
+  opts = opts or {}
+
+  local env = opts.env or vim.env
+  local is_win = opts.is_windows ~= nil and opts.is_windows or (vim.fn.has("win32") == 1)
+
+  for _, var in ipairs({ "CUDA_PATH", "CUDA_HOME" }) do
+    local hit = valid_toolkit(env[var])
+
+    if hit then
+      return hit
+    end
+  end
+
+  local nvcc = opts.nvcc_path
+
+  if nvcc == nil then
+    nvcc = vim.fn.exepath("nvcc")
+  end
+
+  if type(nvcc) == "string" and nvcc ~= "" then
+    local hit = valid_toolkit(vim.fs.dirname(vim.fs.dirname(vim.fs.normalize(uv.fs_realpath(nvcc) or nvcc))))
+
+    if hit then
+      return hit
+    end
+  end
+
+  if is_win then
+    local roots = opts.windows_roots or { env.ProgramW6432, env.ProgramFiles }
+    local best_score, best_dir = nil, nil
+
+    for _, prog_root in ipairs(roots) do
+      local cuda_base = type(prog_root) == "string"
+          and prog_root ~= ""
+          and vim.fs.joinpath(prog_root, "NVIDIA GPU Computing Toolkit", "CUDA")
+        or nil
+
+      local st = cuda_base and uv.fs_stat(cuda_base) or nil
+
+      if cuda_base and st and st.type == "directory" then
+        for name, kind in vim.fs.dir(cuda_base) do
+          if kind == "directory" then
+            local cand = valid_toolkit(vim.fs.joinpath(cuda_base, name))
+
+            if cand then
+              local maj, min = name:match("^[vV]?(%d+)%.(%d+)")
+              local score = maj and (tonumber(maj) * 1000 + tonumber(min)) or -1
+
+              if not best_score or score > best_score or (score == best_score and cand > best_dir) then
+                best_score, best_dir = score, cand
+              end
+            end
+          end
+        end
+      end
+    end
+
+    return best_dir
+  end
+
+  for _, dir in ipairs(opts.unix_roots or { "/usr/local/cuda", "/opt/cuda" }) do
+    local hit = valid_toolkit(dir)
+
+    if hit then
+      return hit
+    end
+  end
+
+  return nil
+end
+
 function M.toolkit()
-  local dir = valid_toolkit(vim.env.CUDA_PATH)
-
-  if dir then
-    return dir
-  end
-
-  local nvcc = vim.fn.exepath("nvcc")
-
-  if nvcc ~= "" then
-    return valid_toolkit(vim.fs.dirname(vim.fs.dirname(vim.fs.normalize(uv.fs_realpath(nvcc) or nvcc))))
-  end
+  return M._discover_toolkit()
 end
 
 -- clangd's fallbackFlags, or nil without a toolkit. A C or C++ file ignores them.

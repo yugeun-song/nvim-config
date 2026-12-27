@@ -20,7 +20,7 @@ C, C++ and assembly are debugged by GDB itself (`gdb -i dap`), so `~/.gdbinit`, 
 ## Choosing gdb and LLDB
 
 - **gdb** for a target: `vim.g.dbg_gdb` (a name or path, or a table by architecture), else the first `<triple>-gdb`, `gdb-multiarch` or host `gdb` that runs DAP (gdb 14 or later with Python) and knows the architecture. One run of each candidate tells; a broken one is skipped with a notice. With none, the session does not start and names the package to install. On Windows MSYS2's gdb is not on PATH: register it by path (`<leader>uX` lists it from the installed programs); `C:\msys64` is not searched, since any user may create it where MSYS2 is not installed. kbuildlab sessions run kbuildlab's gdb.
-- **LLDB**: `vim.g.dbg_lldb`, else Xcode's `lldb-dap`, Mason's `codelldb`, an `lldb-dap` on PATH, or Homebrew's llvm. Offered on macOS and Windows; setting `vim.g.dbg_lldb` offers it anywhere.
+- **LLDB**: `vim.g.dbg_lldb`, else Xcode's `lldb-dap`, Mason's `codelldb`, an `lldb-dap` on PATH, or Homebrew's llvm (`$HOMEBREW_PREFIX`, `/opt/homebrew` or `/usr/local`). Offered on macOS and Windows; setting `vim.g.dbg_lldb` offers it anywhere.
 - **kbuildlab**: `vim.g.dbg_kbuildlab` or `$KBUILDLAB`, else the one on PATH, else the checkout its installer recorded. **gdbtools**: `$GDBTOOLS_PATH`, else the checkout its `setup.sh` recorded; sourced into each gdb when installed. A stale pointer is reported once; gdb starts without it.
 
 ## Programs
@@ -91,7 +91,7 @@ Keys: [keymaps](../keymaps.md#debugging).
 |---|---|
 | C, C++, assembly | `gdb` 14 or later with Python |
 | LLDB sessions | `lldb-dap` (Xcode 16 tools) or Mason's `codelldb` |
-| Foreign architectures | a gdb for the target; `qemu-<arch>` (or `qemu-<arch>-static`); a sysroot in `/usr/<triple>` or `/usr/<triple>/sys-root` for dynamic programs |
+| Foreign architectures | a gdb for the target; `qemu-<arch>` (or `qemu-<arch>-static`); a sysroot from `<triple>-gcc -print-sysroot`, `/usr/<triple>` or `/usr/<triple>/sys-root` for dynamic programs |
 | kbuildlab guests | [kbuildlab](https://github.com/yugeun-song/kbuildlab) |
 | Early-boot symbols, `cfgjson`, `addr2sym` | [gdbtools](https://github.com/yugeun-song/gdbtools) (optional) |
 | Python, Rust, JS/TS, Elixir, Ruby | `debugpy`, `codelldb`, `js-debug-adapter`, `elixir-ls`, `rdbg` (Mason) |

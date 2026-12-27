@@ -240,7 +240,7 @@ local RAISE = {
   {
     name = "macOS",
     available = function()
-      return vim.fn.has("mac") == 1
+      return vim.fn.has("mac") == 1 and vim.fn.executable("/usr/bin/osascript") == 1
     end,
     raise = function(pids)
       for _, pid in ipairs(pids) do

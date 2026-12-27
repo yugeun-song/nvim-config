@@ -274,15 +274,13 @@ local function watch_both()
     return
   end
 
-  -- Still being built on Windows (the first start, or after its source changed): watched once it lands.
-  if both == true then
-    awaited = true
-    require("features.util.windows.ime_helper").on_ready(function()
-      if active then
-        watch_both()
-      end
-    end)
-  end
+  -- Still being built on Windows, or being located from WSL on the first start: watched once it lands.
+  awaited = true
+  bridge.on_ready(function()
+    if active then
+      watch_both()
+    end
+  end)
 end
 
 local has_caps = caps_path ~= nil or watch_command ~= nil or both ~= nil

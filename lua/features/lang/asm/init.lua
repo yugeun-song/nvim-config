@@ -58,11 +58,15 @@ local function in_assembler(key)
   end
 end
 
+for _, key in ipairs(KEYS) do
+  key.in_c = in_assembler(key)
+end
+
 -- The same keys in LazyVim's form, for a server's keys: LazyVim sets its own when a server attaches, then the server's.
 ---@param is_c boolean whether they act in the file's assembler only
 function M.server_keys(is_c)
   return vim.tbl_map(function(key)
-    return { key.lhs, is_c and in_assembler(key) or key.run, desc = key.desc, nowait = key.nowait }
+    return { key.lhs, is_c and key.in_c or key.run, desc = key.desc, nowait = key.nowait }
   end, KEYS)
 end
 
@@ -70,7 +74,7 @@ local function map(buf)
   local is_c = vim.bo[buf].filetype ~= "asm"
 
   for _, key in ipairs(KEYS) do
-    vim.keymap.set("n", key.lhs, is_c and in_assembler(key) or key.run, {
+    vim.keymap.set("n", key.lhs, is_c and key.in_c or key.run, {
       buffer = buf,
       desc = key.desc,
       -- Neovim's own gr commands stay reachable in C without a server.

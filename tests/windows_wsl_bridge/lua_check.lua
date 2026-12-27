@@ -224,6 +224,73 @@ for _, bad in ipairs({
   check(ime_wsl_bridge._validate_env(bad[1], bad[2], bad[3]) == nil, ("refuses IME env %s / %s"):format(bad[2], bad[3]))
 end
 
+check(
+  ime_wsl_bridge._validate_env("12345", "/mnt/c/a/nvim-config/windows_ime_helper", "windows_ime_helper-1-2.exe").target
+    == "12345",
+  "env target is ui_pid"
+)
+
+local sample_mounts = table.concat({
+  "none /mnt/wsl tmpfs rw,relatime 0 0",
+  "C:\\134 /mnt/c 9p rw,noatime,aname=drvfs;path=C:\\;uid=1000;gid=1000 0 0",
+  "drvfs /windrive/d\\040disk drvfs rw,path=D:\\134,uid=1000 0 0",
+  "\\\\server\\share /mnt/share 9p rw,aname=drvfs;path=\\\\server\\share;uid=1000 0 0",
+}, "\n")
+
+local mounts = ime_wsl_bridge._parse_drvfs_mounts(sample_mounts)
+
+check(
+  mounts.c == "/mnt/c" and mounts.d == "/windrive/d disk" and vim.tbl_count(mounts) == 2,
+  "parses local drvfs mounts and skips UNC shares"
+)
+
+check(
+  ime_wsl_bridge._windows_to_wsl_path("C:\\Users\\홍길동\\AppData\\Local", mounts)
+    == "/mnt/c/Users/홍길동/AppData/Local",
+  "converts Korean Windows LocalAppData path to WSL mount path"
+)
+
+check(
+  ime_wsl_bridge._windows_to_wsl_path("d:/custom/data/", mounts) == "/windrive/d disk/custom/data",
+  "converts non-C drive with space in mountpoint"
+)
+
+for _, bad_win in ipairs({
+  "",
+  "relative\\path",
+  "\\rooted\\path",
+  "\\\\server\\share\\dir",
+  "C:\\Users\\a:stream\\Local",
+  "C:\\Users\\..\\Local",
+  "E:\\unmounted\\Local",
+  "C:\\Users\\bad\nchar",
+}) do
+  check(ime_wsl_bridge._windows_to_wsl_path(bad_win, mounts) == nil, ("refuses Windows path %q"):format(bad_win))
+end
+
+local cmd_utf16 = "\255\254"
+  .. encode_utf16le("LOCALAPPDATA=C:\\Users\\홍길동\\AppData\\Local\r\nNVIM_APPNAME=custom-nvim\r\n")
+
+local parsed_vars = ime_wsl_bridge._parse_cmd_set_utf16le(cmd_utf16)
+local cand_dirs = ime_wsl_bridge._candidate_helper_dirs(parsed_vars, mounts)
+
+check(
+  #cand_dirs == 2
+    and cand_dirs[1] == "/mnt/c/Users/홍길동/AppData/Local/custom-nvim-data/nvim-config/windows_ime_helper"
+    and cand_dirs[2] == "/mnt/c/Users/홍길동/AppData/Local/nvim-data/nvim-config/windows_ime_helper",
+  "builds primary and fallback WSL helper directories from UTF-16LE cmd.exe output"
+)
+
+local hostile_dirs = ime_wsl_bridge._candidate_helper_dirs({
+  localappdata = "C:\\Users\\user\\AppData\\Local",
+  nvim_appname = "../evil",
+}, mounts)
+
+check(
+  #hostile_dirs == 1 and hostile_dirs[1] == "/mnt/c/Users/user/AppData/Local/nvim-data/nvim-config/windows_ime_helper",
+  "sanitizes traversal NVIM_APPNAME to default nvim-data"
+)
+
 local accept_output = require("features.util.windows.input_state_watcher").accept_output
 local lines, rest, why = accept_output("", "10\n")
 
@@ -255,6 +322,162 @@ vim.g.neovide = true
 check(wsl.default_mode(true) == "gui", "default_mode uses gui in Neovide host when neovide exists")
 check(wsl.default_mode(false) == "tui", "default_mode falls back to tui without neovide executable")
 vim.g.neovide = prev_neovide
+
+-- 7. WSL2 Linux container isolation and dynamic path/tool discovery + safe fallbacks.
+local scratch = vim.fs.joinpath(os.getenv("WSL_BRIDGE_TEST_ROOT"), "dynamic")
+
+vim.fn.mkdir(scratch, "p")
+
+local marker_path = vim.fs.joinpath(scratch, "containerenv")
+
+check(ime_wsl_bridge._is_container({
+  env_container = "",
+  marker_files = { marker_path },
+  cgroup_text = "0::/init.scope\n",
+}) == false, "bare WSL2 systemd init.scope is not misclassified as a container")
+
+check(ime_wsl_bridge._is_container({
+  env_container = "podman",
+  marker_files = { marker_path },
+  cgroup_text = "0::/init.scope\n",
+}) == true, "detects container from $container environment variable")
+
+check(ime_wsl_bridge._is_container({
+  env_container = "",
+  marker_files = { marker_path },
+  cgroup_text = "0::/machine.slice/libpod-8f2a1c.scope/container\n",
+}) == true, "detects rootless podman container from cgroup on WSL2")
+
+vim.fn.writefile({}, marker_path)
+check(ime_wsl_bridge._is_container({
+  env_container = "",
+  marker_files = { marker_path },
+  cgroup_text = "0::/\n",
+}) == true, "detects container from /.containerenv or /.dockerenv marker file")
+
+local d_drive = vim.fs.joinpath(scratch, "mnt_d")
+local custom_sys32 = vim.fs.joinpath(d_drive, "WINNT", "system32")
+local custom_cmd = vim.fs.joinpath(custom_sys32, "CMD.EXE")
+local fake_cmd_dir = vim.fs.joinpath(d_drive, "NotPe", "System32")
+
+local function write_bin(path, bytes)
+  local f = assert(io.open(path, "wb"))
+
+  f:write(bytes)
+  f:close()
+end
+
+vim.fn.mkdir(custom_sys32, "p")
+vim.fn.mkdir(fake_cmd_dir, "p")
+write_bin(custom_cmd, "MZ\144\0")
+write_bin(vim.fs.joinpath(fake_cmd_dir, "cmd.exe"), "#!/bin/sh\n")
+
+local real_d = vim.uv.fs_realpath(d_drive) or d_drive
+local custom_mounts = { d = (real_d:gsub("\\", "/")) }
+local found_cmd = ime_wsl_bridge._find_windows_cmd(custom_mounts, {})
+
+check(
+  found_cmd ~= nil and vim.fs.normalize(found_cmd):lower() == vim.fs.normalize(custom_cmd):lower(),
+  "dynamically discovers non-C:\\Windows System32\\cmd.exe with PE validation"
+)
+
+local empty_drive = vim.fs.joinpath(scratch, "mnt_e")
+
+vim.fn.mkdir(empty_drive, "p")
+check(
+  ime_wsl_bridge._find_windows_cmd({ e = ((vim.uv.fs_realpath(empty_drive) or empty_drive):gsub("\\", "/")) }, {})
+    == nil,
+  "returns nil cleanly when no valid PE cmd.exe exists on mounted drives"
+)
+
+local backends = require("features.editor.korean_input.backends")
+local leds_dir = vim.fs.joinpath(scratch, "leds")
+local generic_led = vim.fs.joinpath(leds_dir, WIN and "usb-capslock" or "tpacpi::capslock")
+
+vim.fn.mkdir(generic_led, "p")
+check(backends.caps_led(leds_dir) == nil, "caps_led returns nil cleanly when no brightness file exists")
+
+local generic_brightness = vim.fs.joinpath(generic_led, "brightness")
+
+vim.fn.writefile({ "0" }, generic_brightness)
+check(
+  vim.fs.normalize(backends.caps_led(leds_dir) or "") == vim.fs.normalize(generic_brightness),
+  "caps_led falls back to non-input* platform or HID LED node"
+)
+
+if not WIN then
+  local input_led = vim.fs.joinpath(leds_dir, "input4::capslock")
+  local input_brightness = vim.fs.joinpath(input_led, "brightness")
+
+  vim.fn.mkdir(input_led, "p")
+  vim.fn.writefile({ "1" }, input_brightness)
+  check(
+    vim.fs.normalize(backends.caps_led(leds_dir) or "") == vim.fs.normalize(input_brightness),
+    "caps_led prioritizes input*::capslock when multiple LED nodes exist"
+  )
+end
+
+local qemu_user = require("features.dap.qemu.user_mode")
+local sysroot_dir = vim.fs.joinpath(scratch, "aarch64-sysroot")
+
+vim.fn.mkdir(sysroot_dir, "p")
+check(qemu_user._parse_printed_sysroot("\n") == nil, "qemu sysroot parser ignores empty output")
+check(qemu_user._parse_printed_sysroot("/\n") == nil, "qemu sysroot parser refuses host root /")
+check(
+  qemu_user._parse_printed_sysroot(sysroot_dir .. "\n") == vim.fs.normalize(sysroot_dir, { expand_env = false }),
+  "qemu sysroot parser accepts existing compiler-reported sysroot directory"
+)
+
+local cuda = require("features.lang.cuda")
+local win_pf = vim.fs.joinpath(scratch, "ProgramFiles")
+local cuda_12_4 = vim.fs.joinpath(win_pf, "NVIDIA GPU Computing Toolkit", "CUDA", "v12.4", "include")
+local cuda_12_8 = vim.fs.joinpath(win_pf, "NVIDIA GPU Computing Toolkit", "CUDA", "v12.8", "include")
+
+vim.fn.mkdir(cuda_12_4, "p")
+vim.fn.mkdir(cuda_12_8, "p")
+vim.fn.writefile({ "// stub" }, vim.fs.joinpath(cuda_12_4, "cuda_runtime.h"))
+vim.fn.writefile({ "// stub" }, vim.fs.joinpath(cuda_12_8, "cuda_runtime.h"))
+
+local best_cuda = cuda._discover_toolkit({
+  env = {},
+  nvcc_path = "",
+  is_windows = true,
+  windows_roots = { win_pf },
+})
+
+check(
+  best_cuda == vim.fs.normalize(vim.fs.dirname(cuda_12_8)),
+  "CUDA discovery picks newest valid Windows toolkit when CUDA_PATH and PATH lack it"
+)
+
+check(cuda._discover_toolkit({
+  env = {},
+  nvcc_path = "",
+  is_windows = false,
+  unix_roots = { vim.fs.joinpath(scratch, "no_cuda") },
+}) == nil, "CUDA discovery returns nil safely when no valid toolkit exists")
+
+local asm = require("features.lang.asm")
+local server_keys = asm.server_keys(true)
+local c_buf = vim.api.nvim_create_buf(false, true)
+
+vim.bo[c_buf].filetype = "c"
+asm.setup()
+local buf_maps = {}
+
+for _, m in ipairs(vim.api.nvim_buf_get_keymap(c_buf, "n")) do
+  buf_maps[m.lhs] = m.callback
+end
+
+check(
+  #server_keys == 3
+    and rawequal(server_keys[1][2], buf_maps.gd)
+    and rawequal(server_keys[2][2], buf_maps.gr)
+    and rawequal(server_keys[3][2], buf_maps.K),
+  "asm server_keys(true) and FileType buffer maps share identical closures"
+)
+
+vim.api.nvim_buf_delete(c_buf, { force = true })
 
 print(("== %d failed"):format(failures))
 vim.cmd.cquit(failures == 0 and 0 or 1)

@@ -557,6 +557,12 @@ function M.lldb()
 
   vim.list_extend(cands, { vim.fs.joinpath(vim.fn.stdpath("data"), "mason", "bin", "codelldb"), "lldb-dap" })
   if MAC then
+    local brew_prefix = vim.env.HOMEBREW_PREFIX
+
+    if type(brew_prefix) == "string" and brew_prefix ~= "" then
+      cands[#cands + 1] = vim.fs.joinpath(brew_prefix, "opt", "llvm", "bin", "lldb-dap")
+    end
+
     vim.list_extend(cands, { "/opt/homebrew/opt/llvm/bin/lldb-dap", "/usr/local/opt/llvm/bin/lldb-dap" })
   end
 

@@ -5,7 +5,8 @@
 //   windows_ime_helper input-state                <caps><ime> once, 1 = on / native script
 //   windows_ime_helper watch-input-state PID [MS] <caps><ime> on each change until PID exits;
 //                                                 stdin e, p, r = ime-english, pause, resume
-//   windows_ime_helper wsl-watch-input-state PID [MS]  same from WSL, bound to a same-user UI window
+//   windows_ime_helper wsl-watch-input-state (PID | self) [MS]
+//                                                 same from WSL, bound to a same-user UI window or this WSL session
 //   windows_ime_helper raise-window PID           raise the window of the Neovim PID: its terminal's, or that of its
 //                                                 nearest ancestor that has one
 //   windows_ime_helper version                    compiler and architecture; the build runs it to prove every
@@ -138,6 +139,17 @@ typedef struct WINDOW_QUERY_RECORD
     int nearest;
     HWND found;
 } WINDOW_QUERY;
+
+typedef struct FOREGROUND_CACHE_RECORD
+{
+    HWND matchWindow;
+    DWORD matchPid;
+    ULONGLONG matchStartTime;
+    HANDLE pinnedWslClient;
+    HWND nonMatchWindow;
+    DWORD nonMatchPid;
+    ULONGLONG nonMatchStartTime;
+} FOREGROUND_CACHE;
 
 typedef enum PATH_KIND_VALUE
 {
@@ -955,6 +967,48 @@ Cleanup:
     return caller;
 }
 
+static BOOL IsAllowedWslInteropProcessHandle(_In_ HANDLE process, _In_ ULONGLONG startedBy,
+                                             _Out_ BOOL *isDetachedWslHost)
+{
+    wchar_t image[SHIM_PATH_MAX_CHARS] = { 0 };
+    DWORD length = ARRAYSIZE(image);
+    FILETIME creation = { 0 };
+    FILETIME unusedExit = { 0 };
+    FILETIME unusedKernel = { 0 };
+    FILETIME unusedUser = { 0 };
+    ULONGLONG started = 0;
+    BOOL allowed = FALSE;
+
+    if (isDetachedWslHost != NULL)
+    {
+        *isDetachedWslHost = FALSE;
+    }
+
+    if (process == NULL)
+    {
+        return FALSE;
+    }
+
+    if (IsSameUserAndIntegrityProcess(process) &&
+        GetProcessTimes(process, &creation, &unusedExit, &unusedKernel, &unusedUser))
+    {
+        started = ((ULONGLONG)creation.dwHighDateTime << 32) | creation.dwLowDateTime;
+    }
+
+    if (started != 0 && started <= startedBy && QueryFullProcessImageNameW(process, 0, image, &length) && length > 0 &&
+        length < ARRAYSIZE(image) && IsWslHostPath(image))
+    {
+        allowed = TRUE;
+        if (isDetachedWslHost != NULL)
+        {
+            *isDetachedWslHost = EndsWithInsensitive(image, L"\\wslhost.exe");
+        }
+    }
+
+    SecureZeroMemory(image, sizeof(image));
+    return allowed;
+}
+
 static BOOL IsAllowedWslUiProcessHandle(_In_ HANDLE process, _Out_opt_ BOOL *isNeovide)
 {
     wchar_t image[SHIM_PATH_MAX_CHARS] = { 0 };
@@ -1039,6 +1093,9 @@ static BOOL IsBridgeImagePathForSelf(_In_opt_z_ const wchar_t *bridgeImagePath,
                                      _In_opt_z_ const wchar_t *selfModulePath,
                                      _In_opt_z_ const wchar_t *localAppDataDir)
 {
+    static const wchar_t HELPER_DIR_SUFFIX[] = L"\\nvim-config\\windows_ime_helper";
+    static const wchar_t HELPER_LEAF_NAME[] = L"windows_ime_helper";
+    static const wchar_t BRIDGE_DIR_SUFFIX[] = L"\\nvim-config\\windows_wsl_bridge";
     wchar_t normBridge[SHIM_PATH_MAX_CHARS] = { 0 };
     wchar_t normSelf[SHIM_PATH_MAX_CHARS] = { 0 };
     wchar_t expectedDir[SHIM_PATH_MAX_CHARS] = { 0 };
@@ -1058,7 +1115,7 @@ static BOOL IsBridgeImagePathForSelf(_In_opt_z_ const wchar_t *bridgeImagePath,
     }
 
     *slash = L'\0';
-    if (!EndsWithInsensitive(normBridge, L"\\nvim-config\\windows_wsl_bridge"))
+    if (!EndsWithInsensitive(normBridge, BRIDGE_DIR_SUFFIX))
     {
         goto Cleanup;
     }
@@ -1070,9 +1127,9 @@ static BOOL IsBridgeImagePathForSelf(_In_opt_z_ const wchar_t *bridgeImagePath,
         if (selfSlash != NULL)
         {
             *selfSlash = L'\0';
-            if (EndsWithInsensitive(normSelf, L"\\nvim-config\\windows_ime_helper"))
+            if (EndsWithInsensitive(normSelf, HELPER_DIR_SUFFIX))
             {
-                const size_t tailLen = 18; // "windows_ime_helper"
+                const size_t tailLen = ARRAYSIZE(HELPER_LEAF_NAME) - 1;
                 size_t selfDirLen = wcslen(normSelf);
 
                 if (selfDirLen > tailLen)
@@ -1092,7 +1149,7 @@ static BOOL IsBridgeImagePathForSelf(_In_opt_z_ const wchar_t *bridgeImagePath,
 
     if (NormalizeDrivePath(localAppDataDir, normLocal, ARRAYSIZE(normLocal)))
     {
-        const size_t suffixLen = 31; // "\\nvim-config\\windows_wsl_bridge"
+        const size_t suffixLen = ARRAYSIZE(BRIDGE_DIR_SUFFIX) - 1;
         size_t localLen = wcslen(normLocal);
         size_t bridgeLen = wcslen(normBridge);
         size_t appStart = 0;
@@ -1212,49 +1269,31 @@ Cleanup:
     return bound;
 }
 
-// WSL-bound watcher acts only while the bound Host Neovide/Neovim (or its terminal) owns the foreground window.
-static BOOL IsOwnerForeground(_In_ DWORD ownerPid, _In_ BOOL isNeovide, _Inout_ HWND *cachedConsole,
-                              _Inout_ HWND *cachedNonMatch)
+static BOOL IsProcessInForegroundWindow(_In_ DWORD targetPid, _In_ HWND foreground, _In_ DWORD fgPid,
+                                        _In_ DWORD shellPid, _In_ BOOL checkConsole, _Inout_opt_ HWND *cachedConsole)
 {
-    HWND foreground = GetForegroundWindow();
-    DWORD fgPid = 0;
     DWORD lineage[MAX_LINEAGE] = { 0 };
-    HWND shell = NULL;
-    HWND console = NULL;
-    DWORD shellPid = 0;
+    DWORD conLineage[MAX_LINEAGE] = { 0 };
+    HWND rawConsole = NULL;
+    HWND root = NULL;
+    HWND visible = NULL;
+    DWORD conOwnerPid = 0;
     int length = 0;
+    int conLength = 0;
     BOOL matched = FALSE;
 
-    if (foreground == NULL || !IsWindow(foreground) || GetWindowThreadProcessId(foreground, &fgPid) == 0 || fgPid == 0)
+    if (targetPid == 0 || foreground == NULL || fgPid == 0)
     {
         return FALSE;
     }
 
-    if (fgPid == ownerPid)
+    if (fgPid == targetPid)
     {
         return TRUE;
     }
 
-    if (isNeovide)
-    {
-        return FALSE;
-    }
-
-    if (*cachedConsole != NULL)
-    {
-        if (!IsWindow(*cachedConsole))
-        {
-            *cachedConsole = NULL;
-        }
-        else if (foreground == *cachedConsole)
-        {
-            return TRUE;
-        }
-    }
-
-    length = GetProcessLineage(ownerPid, lineage, MAX_LINEAGE);
-    shell = GetShellWindow();
-    if (shell != NULL && GetWindowThreadProcessId(shell, &shellPid) != 0 && shellPid != 0)
+    length = GetProcessLineage(targetPid, lineage, MAX_LINEAGE);
+    if (shellPid != 0)
     {
         for (int i = 0; i < length; ++i)
         {
@@ -1270,36 +1309,320 @@ static BOOL IsOwnerForeground(_In_ DWORD ownerPid, _In_ BOOL isNeovide, _Inout_ 
     {
         if (lineage[i] == fgPid)
         {
+            if (cachedConsole != NULL)
+            {
+                *cachedConsole = foreground;
+            }
+
             matched = TRUE;
             goto Cleanup;
         }
     }
 
-    if (foreground != *cachedNonMatch)
+    if (checkConsole)
     {
-        console = FindConsoleWindow(ownerPid);
-        if (console != NULL)
+        FreeConsole();
+        if (AttachConsole(targetPid))
         {
-            *cachedConsole = console;
+            rawConsole = GetConsoleWindow();
+            FreeConsole();
         }
 
-        if (console == foreground)
+        if (rawConsole != NULL)
         {
-            matched = TRUE;
-        }
-        else
-        {
-            *cachedNonMatch = foreground;
+            root = GetAncestor(rawConsole, GA_ROOTOWNER);
+            visible = (root != NULL) ? root : rawConsole;
+            if (IsWindowVisible(visible))
+            {
+                if (cachedConsole != NULL)
+                {
+                    *cachedConsole = visible;
+                }
+
+                if (visible == foreground)
+                {
+                    matched = TRUE;
+                    goto Cleanup;
+                }
+            }
+            else if (GetWindowThreadProcessId(rawConsole, &conOwnerPid) != 0 && conOwnerPid != 0 &&
+                     conOwnerPid != targetPid)
+            {
+                // Under Windows Default Terminal (ConPTY), PseudoConsoleWindow is hidden and owned by OpenConsole.exe,
+                // whose ancestor is the hosting terminal emulator (such as WindowsTerminal.exe).
+                if (conOwnerPid == fgPid)
+                {
+                    if (cachedConsole != NULL)
+                    {
+                        *cachedConsole = foreground;
+                    }
+
+                    matched = TRUE;
+                    goto Cleanup;
+                }
+
+                conLength = GetProcessLineage(conOwnerPid, conLineage, MAX_LINEAGE);
+                if (shellPid != 0)
+                {
+                    for (int j = 0; j < conLength; ++j)
+                    {
+                        if (conLineage[j] == shellPid)
+                        {
+                            conLength = j;
+                            break;
+                        }
+                    }
+                }
+
+                for (int j = 0; j < conLength; ++j)
+                {
+                    if (conLineage[j] == fgPid)
+                    {
+                        if (cachedConsole != NULL)
+                        {
+                            *cachedConsole = foreground;
+                        }
+
+                        matched = TRUE;
+                        goto Cleanup;
+                    }
+                }
+            }
         }
     }
 
 Cleanup:
     SecureZeroMemory(lineage, sizeof(lineage));
+    SecureZeroMemory(conLineage, sizeof(conLineage));
+    return matched;
+}
+
+static void ResetForegroundCache(_Inout_opt_ FOREGROUND_CACHE *cache)
+{
+    if (cache == NULL)
+    {
+        return;
+    }
+
+    if (cache->pinnedWslClient != NULL)
+    {
+        CloseHandle(cache->pinnedWslClient);
+        cache->pinnedWslClient = NULL;
+    }
+
+    SecureZeroMemory(cache, sizeof(*cache));
+}
+
+// A cached foreground match holds only while the process start time matches (preventing HWND + PID recycling reuse)
+// and, for detached WSL hosts, while the pinned wsl.exe client in that terminal window is still alive.
+static BOOL IsForegroundCacheHitValid(_In_opt_ const FOREGROUND_CACHE *cache, _In_opt_ HWND foreground,
+                                      _In_ DWORD fgPid, _In_ ULONGLONG fgStartTime, _In_ BOOL isDetachedWslHost)
+{
+    if (cache == NULL || cache->matchWindow == NULL || foreground == NULL || fgPid == 0 || fgStartTime == 0)
+    {
+        return FALSE;
+    }
+
+    if (foreground != cache->matchWindow || fgPid != cache->matchPid || fgStartTime != cache->matchStartTime)
+    {
+        return FALSE;
+    }
+
+    if (isDetachedWslHost)
+    {
+        return cache->pinnedWslClient != NULL && WaitForSingleObject(cache->pinnedWslClient, 0) == WAIT_TIMEOUT;
+    }
+
+    return TRUE;
+}
+
+// Detached WSL processes (such as tmux or systemd services whose initial wsl.exe exited) spawn interop children under
+// wslhost.exe -> wslservice.exe, so wslhost.exe itself has no console. Match only while a live same-user wsl.exe client
+// belongs to the foreground terminal window, returning a SYNCHRONIZE handle that pins that client until it exits.
+_Success_(return != FALSE) static BOOL
+    IsAnyWslClientInForeground(_In_ HWND foreground, _In_ DWORD fgPid, _In_ DWORD shellPid,
+                               _Outptr_result_maybenull_ HANDLE *matchedClientOut)
+{
+    HANDLE snapshot = INVALID_HANDLE_VALUE;
+    PROCESSENTRY32W entry;
+    wchar_t image[SHIM_PATH_MAX_CHARS] = { 0 };
+    BOOL matched = FALSE;
+
+    *matchedClientOut = NULL;
+    ZeroMemory(&entry, sizeof(entry));
+    if (foreground == NULL || fgPid == 0)
+    {
+        return FALSE;
+    }
+
+    snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE)
+    {
+        return FALSE;
+    }
+
+    entry.dwSize = sizeof(entry);
+    for (BOOL isFound = Process32FirstW(snapshot, &entry); isFound && !matched;
+         isFound = Process32NextW(snapshot, &entry))
+    {
+        HANDLE process = NULL;
+        DWORD imgLen = ARRAYSIZE(image);
+        BOOL isWslExe = FALSE;
+
+        if (CompareStringOrdinal(entry.szExeFile, -1, L"wsl.exe", -1, TRUE) != CSTR_EQUAL)
+        {
+            continue;
+        }
+
+        process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID);
+        if (process != NULL)
+        {
+            isWslExe = IsSameUserAndIntegrityProcess(process) &&
+                       QueryFullProcessImageNameW(process, 0, image, &imgLen) && imgLen > 0 &&
+                       imgLen < ARRAYSIZE(image) && IsWslHostPath(image) &&
+                       WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+        }
+
+        if (isWslExe && IsProcessInForegroundWindow(entry.th32ProcessID, foreground, fgPid, shellPid, TRUE, NULL))
+        {
+            *matchedClientOut = process;
+            process = NULL;
+            matched = TRUE;
+        }
+
+        if (process != NULL)
+        {
+            CloseHandle(process);
+            process = NULL;
+        }
+    }
+
+    CloseHandle(snapshot);
+    snapshot = INVALID_HANDLE_VALUE;
+    SecureZeroMemory(&entry, sizeof(entry));
+    SecureZeroMemory(image, sizeof(image));
+    return matched;
+}
+
+// WSL-bound watcher acts only while the bound Host Neovide/Neovim (or the WSL terminal window) owns the foreground.
+static BOOL IsOwnerForeground(_In_ DWORD ownerPid, _In_ BOOL isNeovide, _In_ BOOL isDetachedWslHost,
+                              _Inout_ FOREGROUND_CACHE *cache)
+{
+    HWND foreground = GetForegroundWindow();
+    DWORD fgPid = 0;
+    ULONGLONG fgStart = 0;
+    HWND shell = NULL;
+    DWORD shellPid = 0;
+    HWND matchedWindow = NULL;
+    DWORD matchedPid = 0;
+    HANDLE matchedClient = NULL;
+    BOOL checkConsole = FALSE;
+    BOOL matched = FALSE;
+
+    if (cache == NULL || foreground == NULL || !IsWindow(foreground) ||
+        GetWindowThreadProcessId(foreground, &fgPid) == 0 || fgPid == 0)
+    {
+        return FALSE;
+    }
+
+    if (fgPid == ownerPid)
+    {
+        return TRUE;
+    }
+
+    if (isNeovide)
+    {
+        return FALSE;
+    }
+
+    fgStart = GetProcessStartTime(fgPid);
+    if (cache->matchWindow != NULL)
+    {
+        if (!IsWindow(cache->matchWindow) ||
+            (isDetachedWslHost &&
+             (cache->pinnedWslClient == NULL || WaitForSingleObject(cache->pinnedWslClient, 0) != WAIT_TIMEOUT)))
+        {
+            if (cache->pinnedWslClient != NULL)
+            {
+                CloseHandle(cache->pinnedWslClient);
+                cache->pinnedWslClient = NULL;
+            }
+
+            cache->matchWindow = NULL;
+            cache->matchPid = 0;
+            cache->matchStartTime = 0;
+        }
+        else if (IsForegroundCacheHitValid(cache, foreground, fgPid, fgStart, isDetachedWslHost))
+        {
+            return TRUE;
+        }
+    }
+
+    shell = GetShellWindow();
+    if (shell != NULL && GetWindowThreadProcessId(shell, &shellPid) == 0)
+    {
+        shellPid = 0;
+    }
+
+    checkConsole = !(foreground == cache->nonMatchWindow && fgPid == cache->nonMatchPid && fgStart != 0 &&
+                     fgStart == cache->nonMatchStartTime);
+    if (isDetachedWslHost)
+    {
+        if (checkConsole)
+        {
+            if (IsAnyWslClientInForeground(foreground, fgPid, shellPid, &matchedClient))
+            {
+                if (cache->pinnedWslClient != NULL)
+                {
+                    CloseHandle(cache->pinnedWslClient);
+                }
+
+                cache->pinnedWslClient = matchedClient;
+                cache->matchWindow = foreground;
+                cache->matchPid = fgPid;
+                cache->matchStartTime = fgStart;
+                matched = TRUE;
+            }
+            else
+            {
+                cache->nonMatchWindow = foreground;
+                cache->nonMatchPid = fgPid;
+                cache->nonMatchStartTime = fgStart;
+            }
+        }
+
+        return matched;
+    }
+
+    if (IsProcessInForegroundWindow(ownerPid, foreground, fgPid, shellPid, checkConsole, &matchedWindow))
+    {
+        if (matchedWindow == foreground)
+        {
+            cache->matchWindow = foreground;
+            cache->matchPid = fgPid;
+            cache->matchStartTime = fgStart;
+        }
+        else if (matchedWindow != NULL && GetWindowThreadProcessId(matchedWindow, &matchedPid) != 0 && matchedPid != 0)
+        {
+            cache->matchWindow = matchedWindow;
+            cache->matchPid = matchedPid;
+            cache->matchStartTime = GetProcessStartTime(matchedPid);
+        }
+
+        matched = TRUE;
+    }
+    else if (checkConsole)
+    {
+        cache->nonMatchWindow = foreground;
+        cache->nonMatchPid = fgPid;
+        cache->nonMatchStartTime = fgStart;
+    }
+
     return matched;
 }
 
 static int WatchIndicatorState(_In_ DWORD ownerPid, _In_opt_ HANDLE pinnedOwner, _In_ DWORD intervalMs,
-                               _In_ BOOL isWslBound, _In_ BOOL isNeovide)
+                               _In_ BOOL isWslBound, _In_ BOOL isNeovide, _In_ BOOL isDetachedWslHost)
 {
     HANDLE owner = pinnedOwner;
     BOOL ownsHandle = FALSE;
@@ -1309,8 +1632,7 @@ static int WatchIndicatorState(_In_ DWORD ownerPid, _In_opt_ HANDLE pinnedOwner,
     DWORD waitCount = 1;
     DWORD waitResult = WAIT_FAILED;
     LONG mode = MODE_NONE;
-    HWND cachedConsole = NULL;
-    HWND cachedNonMatch = NULL;
+    FOREGROUND_CACHE fgCache = { 0 };
     int state = 0;
     int lastState = -1;
     int result = EXIT_DONE;
@@ -1365,7 +1687,7 @@ static int WatchIndicatorState(_In_ DWORD ownerPid, _In_opt_ HANDLE pinnedOwner,
 
     while (1)
     {
-        if (!isPaused && (!isWslBound || IsOwnerForeground(ownerPid, isNeovide, &cachedConsole, &cachedNonMatch)))
+        if (!isPaused && (!isWslBound || IsOwnerForeground(ownerPid, isNeovide, isDetachedWslHost, &fgCache)))
         {
             state = QueryIndicatorState();
             if (state != lastState)
@@ -1403,7 +1725,7 @@ static int WatchIndicatorState(_In_ DWORD ownerPid, _In_opt_ HANDLE pinnedOwner,
 
         // Said, and the watcher goes on: Neovim shows the line while it runs.
         if (InterlockedExchange(&gs_isEnglishWanted, 0) &&
-            (!isWslBound || IsOwnerForeground(ownerPid, isNeovide, &cachedConsole, &cachedNonMatch)) &&
+            (!isWslBound || IsOwnerForeground(ownerPid, isNeovide, isDetachedWslHost, &fgCache)) &&
             SetImeEnglish() != EXIT_DONE)
         {
             fwprintf(stderr, L"watch-input-state: the foreground window's IME did not take the mode in %d ms\n",
@@ -1418,6 +1740,7 @@ static int WatchIndicatorState(_In_ DWORD ownerPid, _In_opt_ HANDLE pinnedOwner,
         {
             isPaused = FALSE;
             lastState = -1;
+            ResetForegroundCache(&fgCache);
         }
 
         if (InterlockedCompareExchange(&gs_isInputClosed, 0, 0) != 0)
@@ -1427,6 +1750,7 @@ static int WatchIndicatorState(_In_ DWORD ownerPid, _In_opt_ HANDLE pinnedOwner,
     }
 
 Cleanup:
+    ResetForegroundCache(&fgCache);
     StopCommandReader(reader);
     reader = NULL;
     if (ownsHandle && owner != NULL)
@@ -2911,7 +3235,7 @@ static BOOL PrepareStdout(void)
 static int PrintUsage(void)
 {
     fputs("usage: windows_ime_helper ime-english | input-state | watch-input-state PID [MS] | "
-          "wsl-watch-input-state PID [MS] | raise-window PID | version\n",
+          "wsl-watch-input-state (PID | self) [MS] | raise-window PID | version\n",
           stderr);
     return EXIT_USAGE;
 }
@@ -3042,8 +3366,10 @@ int main(int argc, char **argv)
     if (IsCommand(argc, argv, "wsl-watch-input-state", 3) || IsCommand(argc, argv, "wsl-watch-input-state", 4))
     {
         BOOL isNeovide = FALSE;
+        BOOL isDetachedWslHost = FALSE;
+        DWORD wslCaller = FindWslInteropCaller();
 
-        if (FindWslInteropCaller() == 0)
+        if (wslCaller == 0)
         {
             fwprintf(stderr, L"windows_ime_helper: wsl-watch-input-state runs only from WSL\n");
             exitCode = EXIT_NOT_NEOVIM;
@@ -3051,8 +3377,42 @@ int main(int argc, char **argv)
         }
 
         LeaveCallerDirectory();
-        ownerPid = ParseNumber(argv[2]);
         intervalMs = (argc == 4) ? ParseNumber(argv[3]) : DEFAULT_INTERVAL_MS;
+        if (strcmp(argv[2], "self") == 0)
+        {
+            HANDLE stdIn = GetStdHandle(STD_INPUT_HANDLE);
+
+            if (intervalMs < MIN_INTERVAL_MS || intervalMs > MAX_INTERVAL_MS)
+            {
+                exitCode = PrintUsage();
+            }
+            else if (stdIn == NULL || stdIn == INVALID_HANDLE_VALUE || GetFileType(stdIn) != FILE_TYPE_PIPE)
+            {
+                fwprintf(stderr, L"wsl-watch-input-state: self requires a command pipe on stdin\n");
+                exitCode = EXIT_USAGE;
+            }
+            else
+            {
+                pinnedProcess = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, wslCaller);
+                if (pinnedProcess == NULL ||
+                    !IsAllowedWslInteropProcessHandle(pinnedProcess, GetProcessStartTime(GetCurrentProcessId()),
+                                                      &isDetachedWslHost))
+                {
+                    fwprintf(stderr, L"wsl-watch-input-state: WSL caller %lu is no longer valid\n", wslCaller);
+                    exitCode = EXIT_NOT_NEOVIM;
+                }
+                else
+                {
+                    exitCode = (PrepareStdout()) ? WatchIndicatorState(wslCaller, pinnedProcess, intervalMs, TRUE,
+                                                                       FALSE, isDetachedWslHost)
+                                                 : EXIT_FAILED;
+                }
+            }
+
+            goto Cleanup;
+        }
+
+        ownerPid = ParseNumber(argv[2]);
         if (ownerPid == 0 || intervalMs < MIN_INTERVAL_MS || intervalMs > MAX_INTERVAL_MS)
         {
             exitCode = PrintUsage();
@@ -3074,8 +3434,9 @@ int main(int argc, char **argv)
             }
             else
             {
-                exitCode = (PrepareStdout()) ? WatchIndicatorState(ownerPid, pinnedProcess, intervalMs, TRUE, isNeovide)
-                                             : EXIT_FAILED;
+                exitCode = (PrepareStdout())
+                               ? WatchIndicatorState(ownerPid, pinnedProcess, intervalMs, TRUE, isNeovide, FALSE)
+                               : EXIT_FAILED;
             }
         }
 
@@ -3125,7 +3486,8 @@ int main(int argc, char **argv)
         }
         else
         {
-            exitCode = (PrepareStdout()) ? WatchIndicatorState(ownerPid, NULL, intervalMs, FALSE, FALSE) : EXIT_FAILED;
+            exitCode =
+                (PrepareStdout()) ? WatchIndicatorState(ownerPid, NULL, intervalMs, FALSE, FALSE, FALSE) : EXIT_FAILED;
         }
     }
     else if (IsCommand(argc, argv, "raise-window", 3))

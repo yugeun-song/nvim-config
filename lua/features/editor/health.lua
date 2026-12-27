@@ -194,31 +194,55 @@ local function korean_input()
     return
   end
 
-  if vim.fn.has("wsl") == 1 then
+  local is_wsl_host = vim.fn.has("wsl") == 1 and not require("features.editor.korean_input.wsl_bridge").in_container()
+
+  if is_wsl_host then
     local wsl_bridge = require("features.editor.korean_input.wsl_bridge")
     local cfg, why = wsl_bridge.resolve()
 
     if cfg then
-      status.available("English on leaving Insert", ("%s wsl-watch-input-state %s"):format(cfg.exe, cfg.ui_pid))
-      status.available(
-        "IME and Caps Lock in the statusline",
-        ("%s wsl-watch-input-state %s"):format(cfg.exe, cfg.ui_pid)
-      )
+      local detail = ("%s wsl-watch-input-state %s"):format(cfg.exe, cfg.target)
 
+      status.available("English on leaving Insert", detail)
       if wsl_bridge.watch_failure() then
         status.blocked("IME and Caps Lock in the statusline", "the watcher stopped: " .. wsl_bridge.watch_failure())
+      else
+        status.available("IME and Caps Lock in the statusline", detail)
       end
 
       for _, line in ipairs(wsl_bridge.reports()) do
         vim.health.info("windows_ime_helper reported " .. line)
       end
+    else
+      if vim.uv.os_getenv("NVIM_WSL_UI_PID") then
+        status.blocked("WSL host IME bridge", why or "invalid host IME bridge environment")
+      end
 
-      neovide_preedit()
+      local fallback = backends.english_commands({ build = false })[1]
+      local advice = {
+        "start Neovim on Windows once with Visual Studio's cl installed so it builds windows_ime_helper",
+      }
 
-      return
-    elseif vim.uv.os_getenv("NVIM_WSL_UI_PID") then
-      status.blocked("WSL host IME bridge", why or "invalid host IME bridge environment")
+      if fallback then
+        status.available("English on leaving Insert", vim.fs.basename(fallback.program))
+      else
+        status.blocked(
+          "English on leaving Insert",
+          "host windows_ime_helper is unavailable (" .. (why or "not found") .. ") and im-select.exe is not on PATH",
+          { advice[1] .. ", or install im-select.exe" }
+        )
+      end
+
+      status.blocked(
+        "IME and Caps Lock in the statusline",
+        "host windows_ime_helper is unavailable: " .. (why or "not found"),
+        advice
+      )
     end
+
+    neovide_preedit()
+
+    return
   end
 
   if status.MACOS and not backends.remote() then
@@ -302,7 +326,7 @@ local function korean_input()
     if sources.caps then
       status.available("Caps Lock in the statusline", sources.caps)
     else
-      status.blocked("Caps Lock in the statusline", "no /sys/class/leds/input*::capslock node")
+      status.blocked("Caps Lock in the statusline", "no *capslock* LED node under /sys/class/leds")
     end
   else
     status.unsupported("IME and Caps Lock in the statusline", "they read fcitx5 and a sysfs LED, or macOS tools")

@@ -113,6 +113,37 @@ local function is_ibus_set()
   end
 end
 
+local function has_linux_gui_im()
+  if (vim.env.WAYLAND_DISPLAY or "") == "" and (vim.env.DISPLAY or "") == "" then
+    return false
+  end
+
+  return is_ibus_set() ~= nil
+end
+
+-- Containers on a WSL2 host share the WSL2 kernel (has("wsl") == 1) and run Linux input methods, never Windows' IME.
+local function use_wsl_host()
+  if vim.fn.has("wsl") == 0 then
+    return false
+  end
+
+  local wsl_bridge = require("features.editor.korean_input.wsl_bridge")
+
+  if wsl_bridge.in_container() then
+    return false
+  end
+
+  if (vim.uv.os_getenv("NVIM_WSL_UI_PID") or "") ~= "" then
+    return true
+  end
+
+  if not wsl_bridge.interop_enabled() and has_linux_gui_im() then
+    return false
+  end
+
+  return true
+end
+
 -- Whether IBus runs and fcitx5 does not. The session bus is asked, not fcitx5-remote, which would start fcitx5.
 local function is_only_ibus_running()
   local ok, res = pcall(function()
@@ -180,8 +211,8 @@ function M.english_commands(opts)
     if ime_helper then
       table.insert(candidates, 1, { program = ime_helper, argv = { ime_helper, "ime-english" } })
     end
-  elseif vim.fn.has("wsl") == 1 then
-    if require("features.editor.korean_input.wsl_bridge").resolve() then
+  elseif use_wsl_host() then
+    if require("features.editor.korean_input.wsl_bridge").resolve({ probe = false }) then
       return {}
     end
 
@@ -231,8 +262,26 @@ local FCITX5_SIGNALS = {
   "type='signal',interface='org.kde.StatusNotifierItem',member='NewIcon'",
 }
 
-function M.caps_led()
-  return vim.fn.glob("/sys/class/leds/input*::capslock/brightness", true, true)[1]
+local CAPS_LED_GLOBS = {
+  "input*::capslock/brightness",
+  "*::capslock/brightness",
+  "*capslock*/brightness",
+}
+
+function M.caps_led(leds_root)
+  local root = leds_root or "/sys/class/leds"
+
+  for _, pattern in ipairs(CAPS_LED_GLOBS) do
+    for _, path in ipairs(vim.fn.glob(vim.fs.joinpath(root, pattern), true, true)) do
+      local st = vim.uv.fs_stat(path)
+
+      if st and st.type == "file" then
+        return path
+      end
+    end
+  end
+
+  return nil
 end
 
 -- What the statusline reads. Linux: Caps Lock from a sysfs LED node (caps), and the IME by asking
@@ -255,8 +304,14 @@ function M.indicators()
     return (ime_helper.path() or ime_helper.is_building()) and { watch = true } or {}
   end
 
-  if vim.fn.has("wsl") == 1 and require("features.editor.korean_input.wsl_bridge").resolve() then
-    return { watch = "wsl" }
+  if use_wsl_host() then
+    local wsl_bridge = require("features.editor.korean_input.wsl_bridge")
+
+    if wsl_bridge.resolve({ probe = false }) or wsl_bridge.can_discover() then
+      return { watch = "wsl" }
+    end
+
+    return {}
   end
 
   if vim.fn.has("linux") == 0 then

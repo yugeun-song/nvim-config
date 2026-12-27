@@ -38,6 +38,12 @@ M.ENTRIES = {
     false,
     "Open Folder file manager probe answers per binary stat",
   },
+  {
+    "cache",
+    "wsl_host_ime_helper.json",
+    false,
+    "the Windows host's windows_ime_helper directory (WSL)",
+  },
   { "cache", "clangd_temporary_files", "clangd-tmp", "clangd's temporary files, one directory per Neovim" },
 }
 

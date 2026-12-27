@@ -389,6 +389,53 @@ static void TestMisc(void)
                               L"C:\\Program Files"),
           "WSL host rejects trailing path");
     Check(!IsWslHostPathUnder(NULL, L"C:\\Windows\\System32", L"C:\\Program Files"), "WSL host rejects NULL");
+    {
+        BOOL detached = TRUE;
+        HANDLE matchedClient = (HANDLE)(ULONG_PTR)1;
+        FOREGROUND_CACHE cache = { 0 };
+        HANDLE liveClient = CreateEventW(NULL, TRUE, FALSE, NULL);
+        HWND fakeWindow = (HWND)(ULONG_PTR)0x1234;
+
+        Check(!IsAllowedWslInteropProcessHandle(NULL, MAXULONGLONG, &detached) && !detached,
+              "WSL interop handle check rejects NULL and clears out flag");
+        Check(!IsProcessInForegroundWindow(0, (HWND)(ULONG_PTR)1, 1, 0, FALSE, NULL),
+              "foreground helper rejects targetPid 0");
+        Check(!IsProcessInForegroundWindow(1, NULL, 1, 0, FALSE, NULL), "foreground helper rejects NULL window");
+        Check(!IsProcessInForegroundWindow(1, (HWND)(ULONG_PTR)1, 0, 0, FALSE, NULL),
+              "foreground helper rejects fgPid 0");
+        Check(!IsAnyWslClientInForeground(NULL, 1, 0, &matchedClient) && matchedClient == NULL &&
+                  !IsAnyWslClientInForeground((HWND)(ULONG_PTR)1, 0, 0, &matchedClient) && matchedClient == NULL,
+              "WSL foreground scan rejects NULL window or zero fgPid and clears client handle");
+
+        cache.matchWindow = fakeWindow;
+        cache.matchPid = 4242;
+        cache.matchStartTime = 987654321ULL;
+        Check(IsForegroundCacheHitValid(&cache, fakeWindow, 4242, 987654321ULL, FALSE),
+              "foreground cache accepts matching window, pid, and start time");
+        Check(!IsForegroundCacheHitValid(&cache, fakeWindow, 4242, 987654322ULL, FALSE),
+              "foreground cache rejects recycled HWND + PID with a newer process start time");
+        Check(!IsForegroundCacheHitValid(&cache, fakeWindow, 4242, 0, FALSE),
+              "foreground cache rejects unreadable start time");
+        Check(!IsForegroundCacheHitValid(&cache, fakeWindow, 9999, 987654321ULL, FALSE),
+              "foreground cache rejects different foreground PID");
+        Check(!IsForegroundCacheHitValid(&cache, fakeWindow, 4242, 987654321ULL, TRUE),
+              "detached WSL foreground cache rejects hit without a pinned wsl.exe client");
+
+        Check(liveClient != NULL, "create event standing in for a live wsl.exe client handle");
+        if (liveClient != NULL)
+        {
+            cache.pinnedWslClient = liveClient;
+            Check(IsForegroundCacheHitValid(&cache, fakeWindow, 4242, 987654321ULL, TRUE),
+                  "detached WSL foreground cache accepts hit while pinned wsl.exe client is running");
+            SetEvent(liveClient);
+            Check(!IsForegroundCacheHitValid(&cache, fakeWindow, 4242, 987654321ULL, TRUE),
+                  "detached WSL foreground cache immediately invalidates hit when pinned wsl.exe client exits");
+            ResetForegroundCache(&cache);
+            Check(cache.pinnedWslClient == NULL && cache.matchWindow == NULL && cache.matchPid == 0 &&
+                      cache.matchStartTime == 0,
+                  "ResetForegroundCache closes pinned handle and wipes cache");
+        }
+    }
 
     Check(IsBridgeExeName(L"windows_wsl_bridge-0123abcd-4567ef.exe"), "bridge exe name valid");
     Check(!IsBridgeExeName(NULL), "bridge exe name rejects NULL");

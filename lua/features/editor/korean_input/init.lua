@@ -3,9 +3,11 @@
 -- backends.lua.
 local M = {}
 
+local IS_WSL_HOST = vim.fn.has("wsl") == 1 and not require("features.editor.korean_input.wsl_bridge").in_container()
+
 -- A switch that hangs counts as failed; it would hold back the indicator too.
 -- Linux' tools take milliseconds, macOS' osascript and a program started on Windows more.
-local SWITCH_TIMEOUT_MS = vim.fn.has("linux") == 1 and vim.fn.has("wsl") == 0 and 1000 or 3000
+local SWITCH_TIMEOUT_MS = vim.fn.has("linux") == 1 and not IS_WSL_HOST and 1000 or 3000
 
 local function on_foot()
   for _, ui in ipairs(vim.api.nvim_list_uis()) do
@@ -26,13 +28,12 @@ function M.setup()
   local backends = require("features.editor.korean_input.backends")
   local win = vim.fn.has("win32") == 1
   local mac = vim.fn.has("mac") == 1
-  local wsl_bridge = vim.fn.has("wsl") == 1 and require("features.editor.korean_input.wsl_bridge") or nil
-  local has_wsl_bridge = wsl_bridge ~= nil and not backends.remote() and wsl_bridge.resolve() ~= nil
-  local send = win and require("features.util.windows.ime_helper").send or nil
+  local wsl_bridge = IS_WSL_HOST and not backends.remote() and require("features.editor.korean_input.wsl_bridge") or nil
 
-  if not send and has_wsl_bridge and wsl_bridge then
-    send = wsl_bridge.send
-  end
+  local has_wsl_bridge = wsl_bridge ~= nil
+    and (wsl_bridge.resolve({ probe = false }) ~= nil or wsl_bridge.can_discover())
+
+  local send = win and require("features.util.windows.ime_helper").send or (wsl_bridge and wsl_bridge.send or nil)
 
   local function reset_on(cmds)
     local indicator = require("features.editor.korean_input.indicator")

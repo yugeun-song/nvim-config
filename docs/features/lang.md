@@ -55,7 +55,7 @@ clangd reads `.cu` and `.cuh` files in clang's CUDA mode on every system (`lua/p
 
 - **nvcc compile commands.** A database written for nvcc (CMake's, Bear's) holds options clang does not take. An open CUDA file whose command is nvcc's gets the clang command that compiles it the same way (include directories, definitions, standard, the first GPU of `-arch` or `-gencode`, the toolkit nvcc belongs to) through clangd's `compilationDatabaseChanges`. The database is not touched; a command that is already clang's is left alone.
 - **nvcc-only spellings.** clang lexes only `<<<` and `>>>`; its errors on a launch written `k << <grid, block >> > (args)`, as Visual Studio's formatter writes it, are dropped, and so is "not used directly" for `cuda_runtime.h`, `cuda_runtime_api.h`, `cuda.h` and `device_launch_parameters.h`. Every other diagnostic stays.
-- **No compile command.** clangd's fallback flags name the toolkit in `CUDA_PATH`, else the one `nvcc` on PATH belongs to.
+- **No compile command.** clangd's fallback flags name the toolkit in `CUDA_PATH` or `CUDA_HOME`, else the one `nvcc` on PATH belongs to, else an installed toolkit under `/usr/local/cuda`, `/opt/cuda` or `%ProgramFiles%\NVIDIA GPU Computing Toolkit\CUDA\v*`.
 
 ## MSVC toolchain
 

@@ -2,25 +2,30 @@
 -- already running or launching the binary under a background QEMU on a private Unix socket.
 local M = {}
 
--- Sysroots follow host-toolchain conventions (Arch/Debian /usr/<triple>, Fedora .../sys-root);
--- a static binary needs none.
+-- Sysroots are queried from an installed cross-compiler (-print-sysroot) first, then fall back to common
+-- host-toolchain layouts (Arch/Debian /usr/<triple>, Fedora .../sys-root); a static binary needs none.
 local ARCH = {
-  x86_64 = { qemu = { "qemu-x86_64", "qemu-x86_64-static" }, sysroot = {} },
+  x86_64 = { qemu = { "qemu-x86_64", "qemu-x86_64-static" }, cc = {}, sysroot = {} },
   aarch64 = {
     qemu = { "qemu-aarch64", "qemu-aarch64-static" },
+    cc = { "aarch64-linux-gnu-gcc", "aarch64-unknown-linux-gnu-gcc" },
     sysroot = { "/usr/aarch64-linux-gnu", "/usr/aarch64-linux-gnu/sys-root" },
   },
   riscv64 = {
     qemu = { "qemu-riscv64", "qemu-riscv64-static" },
+    cc = { "riscv64-linux-gnu-gcc", "riscv64-unknown-linux-gnu-gcc" },
     sysroot = { "/usr/riscv64-linux-gnu", "/usr/riscv64-linux-gnu/sys-root" },
   },
   arm = {
     qemu = { "qemu-arm", "qemu-arm-static" },
+    cc = { "arm-linux-gnueabihf-gcc", "arm-unknown-linux-gnueabihf-gcc" },
     sysroot = { "/usr/arm-linux-gnueabihf", "/usr/arm-linux-gnueabihf/sys-root" },
   },
 }
 
 local ALIAS = { arm64 = "aarch64", amd64 = "x86_64", riscv = "riscv64" }
+local SYSROOT_PROBE_TIMEOUT_MS = 2000
+local probed_sysroots = {}
 
 function M.norm(arch)
   return ALIAS[arch] or arch
@@ -30,10 +35,69 @@ function M.meta(arch)
   return ARCH[M.norm(arch or "")]
 end
 
-function M.default_sysroot(arch)
-  local m = M.meta(arch)
+function M._parse_printed_sysroot(stdout, is_dir)
+  local raw = vim.trim(tostring(stdout or ""))
 
-  for _, dir in ipairs(m and m.sysroot or {}) do
+  if raw == "" then
+    return nil
+  end
+
+  local norm = vim.fs.normalize(raw, { expand_env = false }):gsub("/+$", "")
+
+  if norm == "" or norm == "/" then
+    return nil
+  end
+
+  local check_dir = is_dir or function(path)
+    return vim.fn.isdirectory(path) == 1
+  end
+
+  return check_dir(norm) and norm or nil
+end
+
+local function compiler_sysroot(key, m)
+  if probed_sysroots[key] ~= nil then
+    return probed_sysroots[key] or nil
+  end
+
+  local found = nil
+
+  for _, cc in ipairs(m.cc or {}) do
+    if vim.fn.executable(cc) == 1 then
+      local ok, res = pcall(function()
+        return vim.system({ cc, "-print-sysroot" }, { text = true, timeout = SYSROOT_PROBE_TIMEOUT_MS }):wait()
+      end)
+
+      local dir = ok and res and res.code == 0 and M._parse_printed_sysroot(res.stdout) or nil
+
+      if dir then
+        found = dir
+
+        break
+      end
+    end
+  end
+
+  probed_sysroots[key] = found or false
+
+  return found
+end
+
+function M.default_sysroot(arch)
+  local key = M.norm(arch or "")
+  local m = ARCH[key]
+
+  if not m then
+    return nil
+  end
+
+  local from_cc = compiler_sysroot(key, m)
+
+  if from_cc then
+    return from_cc
+  end
+
+  for _, dir in ipairs(m.sysroot or {}) do
     if vim.fn.isdirectory(dir) == 1 then
       return dir
     end

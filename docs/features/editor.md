@@ -99,7 +99,7 @@ Korean input without leaving Normal mode in Hangul.
   | Linux | `fcitx5-remote -c`, `fcitx-remote -c`, IBus (below); only IBus where it is the input method |
   | macOS | `/usr/bin/osascript`, to the English layout used last |
   | Windows | the [IME helper](util.md#windows-ime-helper)'s `ime-english`, which keeps the keyboard layout; else `im-select.exe 1033` |
-  | WSL | `windows_ime_helper wsl-watch-input-state` (when launched from host Windows), else `im-select.exe 1033` |
+  | WSL | `windows_ime_helper wsl-watch-input-state` (bound to the host UI under `:Wsl`, else `self`), else `im-select.exe 1033` |
 
   macOS needs nothing installed: its own `/usr/bin/osascript` selects the English layout used last (ABC, U.S., Dvorak and so on), so there is no layout to configure; type once in another English layout to change it. At least one must be enabled under System Settings > Keyboard > Input Sources. No other program is looked up on PATH. When macOS refuses the switch, Neovim says why once; one that takes longer than 3 s counts as failed. `:FeatureStatus` asks macOS for the current input source and the English layout, and shows its error if it does not answer.
 
@@ -117,9 +117,10 @@ Korean input without leaving Normal mode in Hangul.
 
   | System | Caps Lock | IME |
   |---|---|---|
-  | Linux | `/sys/class/leds/input*::capslock/brightness`, every 50 ms: the LED sends no event an ordinary account may read | `fcitx5-remote -n` when fcitx5 signals a change, on Insert enter and leave, focus and idle, and every second; or IBus' signals |
+  | Linux | `/sys/class/leds/*capslock*/brightness` (`input*::capslock` first), every 50 ms: the LED sends no event an ordinary account may read | `fcitx5-remote -n` when fcitx5 signals a change, on Insert enter and leave, focus and idle, and every second; or IBus' signals |
   | macOS | one `osascript` process reads both every 50 ms and prints changes | |
   | Windows | one `windows_ime_helper watch-input-state` process reports both on each change | |
+  | WSL | one host `windows_ime_helper wsl-watch-input-state` process reports both on each change | |
 
   The statusline is redrawn as soon as a mark changes. fcitx5's signal is the one that updates its tray icon, read through `dbus-monitor` with a match that lets only this signal through, so no typed text is seen. Without a tray (or `dbus-monitor`) fcitx5 sends none; then `fcitx5-remote` is asked every 100 ms instead.
 
@@ -142,7 +143,7 @@ None. The langmap and the switch load at start, so keys typed during startup are
 | Linux | `fcitx5`, `fcitx` or `ibus` | `fcitx5-remote`, or `ibus`, `dbus-monitor` and `dbus-send`; the sysfs Caps Lock LED |
 | macOS | nothing to install | nothing to install |
 | Windows | Visual Studio's `cl`, to build the helper; else `im-select.exe` | the helper |
-| WSL | `windows_ime_helper` (from host Windows) or `im-select.exe` | `windows_ime_helper` (from host Windows), else as Linux |
+| WSL | `windows_ime_helper` (built on host Windows) or `im-select.exe` | `windows_ime_helper` (built on host Windows) |
 
 ### Systems
 
@@ -153,7 +154,7 @@ None. The langmap and the switch load at start, so keys typed during startup are
 | `한`/`EN` indicator | fcitx5 and IBus (fcitx4 has none) | yes | yes |
 | Caps Lock indicator | yes | yes | yes |
 
-WSL counts as Linux, with the switch through `im-select.exe`. `langmap` assumes the Dubeolsik layout.
+Under WSL both the indicators and the switch run through the Windows host's `windows_ime_helper` (without requiring `appendWindowsPath=true`), falling back to `im-select.exe` for the switch; Linux containers running on a WSL2 kernel use the Linux backends instead. `langmap` assumes the Dubeolsik layout.
 
 Over SSH (`SSH_CONNECTION` or `SSH_TTY`) the switch and the indicators are off: they would act on the remote host's IME. foot's sequence still works.
 
