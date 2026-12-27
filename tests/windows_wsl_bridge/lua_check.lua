@@ -461,6 +461,13 @@ check(cuda._discover_toolkit({
   unix_roots = { vim.fs.joinpath(scratch, "no_cuda") },
 }) == nil, "CUDA discovery returns nil safely when no valid toolkit exists")
 
+check(cuda._discover_toolkit({
+  env = {},
+  nvcc_path = "",
+  is_windows = false,
+  unix_roots = { vim.fs.dirname(cuda_12_8) },
+}) == vim.fs.normalize(vim.fs.dirname(cuda_12_8)), "CUDA discovery searches the Unix roots off Windows")
+
 local asm = require("features.lang.asm")
 local server_keys = asm.server_keys(true)
 local c_buf = vim.api.nvim_create_buf(false, true)

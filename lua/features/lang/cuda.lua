@@ -36,7 +36,11 @@ function M._discover_toolkit(opts)
   opts = opts or {}
 
   local env = opts.env or vim.env
-  local is_win = opts.is_windows ~= nil and opts.is_windows or (vim.fn.has("win32") == 1)
+  local is_win = opts.is_windows
+
+  if is_win == nil then
+    is_win = vim.fn.has("win32") == 1
+  end
 
   for _, var in ipairs({ "CUDA_PATH", "CUDA_HOME" }) do
     local hit = valid_toolkit(env[var])
