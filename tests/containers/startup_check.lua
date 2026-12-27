@@ -1,6 +1,8 @@
--- The whole configuration, headless in a test container: no Lua error or error notification while sample files open,
+-- The whole configuration, headless in a test container: no error message or error notification while sample files open,
 -- and every health check runs. Prints PASS, FAIL and INFO lines for inside.sh.
 --   STARTUP_FILES=a.c:b.S nvim --headless -i NONE -c 'luafile tests/containers/startup_check.lua'
+local HEALTH_TIMEOUT_MS = 60000
+
 local lines = {}
 local notes = {}
 
@@ -61,8 +63,15 @@ end
 
 settle(2500)
 
+-- Since Neovim 0.13 the checks go on after the command returned. The buffer gets its file type when they are done.
 local ok_health, health_err = pcall(function()
   vim.cmd("checkhealth config features.*")
+  assert(
+    vim.wait(HEALTH_TIMEOUT_MS, function()
+      return vim.bo.filetype == "checkhealth"
+    end, 20),
+    "it did not end in time"
+  )
 end)
 
 local health = ok_health and vim.api.nvim_buf_get_lines(0, 0, -1, false) or {}
@@ -70,7 +79,7 @@ local old_neovim = vim.fn.has("nvim-0.12") == 0
 local failed_checks = 0
 
 if not ok_health then
-  say("FAIL", ":checkhealth did not run: " .. tostring(health_err))
+  say("FAIL", ":checkhealth failed: " .. tostring(health_err))
 end
 
 for _, line in ipairs(health) do
@@ -92,27 +101,26 @@ if ok_health and failed_checks == 0 then
   say("PASS", "every health check ran")
 end
 
+-- The errors a user would see. v:errmsg also keeps those that :silent! hides, and Neovim's own files leave some there.
 local messages = vim.api.nvim_exec2("messages", { output = true }).output
-local lua_errors = 0
+local errors = 0
 
 for line in vim.gsplit(messages, "\n", { plain = true, trimempty = true }) do
-  if line:find("E5108", 1, true) or line:find("E5113", 1, true) or line:find("stack traceback", 1, true) then
-    lua_errors = lua_errors + 1
+  if line:find("%f[%w]E%d+: ") or line:find("stack traceback", 1, true) then
+    errors = errors + 1
     say("FAIL", "message: " .. line)
   end
 end
 
 for _, note in ipairs(notes) do
   if note.level >= vim.log.levels.ERROR then
-    lua_errors = lua_errors + 1
+    errors = errors + 1
     say("FAIL", "error notification: " .. note.msg)
   end
 end
 
-if lua_errors == 0 and vim.v.errmsg == "" then
-  say("PASS", "no Lua error and no error notification")
-elseif vim.v.errmsg ~= "" then
-  say("FAIL", "v:errmsg: " .. vim.v.errmsg)
+if errors == 0 then
+  say("PASS", "no error message and no error notification")
 end
 
 for _, client in ipairs(vim.lsp.get_clients()) do
