@@ -89,7 +89,7 @@ function M.setup()
 
   vim.api.nvim_create_user_command("DbgKbuildlabEarly", function()
     require("features.dap.kbuildlab").start({ kgdb_auto = true })
-  end, { desc = "Attach to a kbuildlab guest with the early-boot machinery armed (GDBTOOLS_AUTO=1)" })
+  end, { desc = "Attach to a kbuildlab guest and stop at the kernel's first instruction" })
 
   vim.api.nvim_create_user_command("DbgLog", function()
     require("features.dap.core.sessions.notifications").show_log()

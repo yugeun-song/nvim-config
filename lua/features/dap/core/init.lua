@@ -376,10 +376,8 @@ function M.setup()
     end
 
     local args = { "attach", kbl.tree, "--port", tostring(kbl.port), "--json" }
-    -- "Attach now" leaves gdbtools inert until `kearly on`.
-    local env = { GDBTOOLS_AUTO = config.kgdb_auto and "1" or "0" }
 
-    discover.kbuildlab_json(args, env, function(spec, why)
+    discover.kbuildlab_json(args, nil, function(spec, why)
       if type(spec) ~= "table" then
         notify.error(why or "kbuildlab described no session")
 
@@ -416,6 +414,7 @@ function M.setup()
         config.qemu_pid = spec.pid
         config.gdb_bin = spec.gdb
         config.kaslr_state = spec.kaslr == true and "on" or (spec.kaslr == false and "off" or "unknown")
+        require("features.dap.kbuildlab").warn_about_kaslr(config, spec)
         local gargs = { "-q", "-i", "dap" }
 
         for _, x in ipairs(spec.iex or {}) do

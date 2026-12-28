@@ -200,6 +200,17 @@ function M.load_firmware_symbols(session, done)
   end, { session = session })
 end
 
+-- gdbtools finds the address where a kernel with KASLR runs, once an x86_64 kernel has chosen it.
+function M.warn_about_kaslr(config, spec)
+  if config.kaslr_state == "off" then
+    return
+  end
+
+  if not spec.gdbtools then
+    notify.warn("Without gdbtools the kernel's symbols stay at their link addresses, where a kernel with KASLR does not run")
+  end
+end
+
 -- run-gdb.sh's connect sequence, one step short: park on the first head.S instruction, MMU off; `kearly kaslr
 -- auto` in the console runs on. A breakpoint set before the slide is known arms its own catcher on the crossing.
 function M.arm_kaslr(session)
@@ -423,18 +434,6 @@ function M.start(opts)
       -- gdbtools is told come from kbuildlab when the adapter starts.
       local function launch(cfg, early)
         cfg.kgdb_auto = early and true or false
-        local kaslr = cfg.kaslr_state
-
-        if not early and kaslr == "unknown" then
-          notify.warn("KASLR state is unknown here; if symbols do not line up, attach in early-boot mode")
-        elseif not early and kaslr == "on" then
-          -- Under KASLR nothing lines up until the slide is measured.
-          notify.warn(
-            "This guest booted with KASLR on. vmlinux symbols are at their link addresses until the slide "
-              .. "is measured: run `kearly on` then `kearly calibrate <symbol>` in the gdb console, or attach in early-boot mode."
-          )
-        end
-
         require("dap").run(cfg)
       end
 
