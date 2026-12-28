@@ -207,7 +207,9 @@ function M.warn_about_kaslr(config, spec)
   end
 
   if not spec.gdbtools then
-    notify.warn("Without gdbtools the kernel's symbols stay at their link addresses, where a kernel with KASLR does not run")
+    notify.warn(
+      "Without gdbtools the kernel's symbols stay at their link addresses, where a kernel with KASLR does not run"
+    )
   end
 end
 
