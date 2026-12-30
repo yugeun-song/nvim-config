@@ -17,11 +17,13 @@ Options, motions, the file explorer, formatting, linting, following changes on d
 
 ### Formatting and linting
 
+Writing a file formats nothing, in any language (`vim.g.autoformat = false` in `lua/config/options.lua`). `<leader>cf` or `:LazyFormat` formats the current buffer; `<leader>uf` turns formatting on writing on until Neovim ends.
+
 | Filetypes | Tool | When |
 |---|---|---|
-| JavaScript, TypeScript, JSON, CSS, SCSS, Less, HTML | `oxfmt` | format |
-| TOML | `taplo` | format |
-| C, C++, CUDA, Objective-C | `clang-format` | format on request; no autoformat |
+| JavaScript, TypeScript, JSON, CSS, SCSS, Less, HTML | `oxfmt` | format on request |
+| TOML | `taplo` | format on request |
+| C, C++, CUDA, Objective-C | `clang-format` | format on request |
 | Kotlin | `ktlint`; `detekt` only where the project ships `config/detekt/detekt.yml` or `detekt.yml` | lint on read and save |
 | YAML | `yamllint` | lint |
 

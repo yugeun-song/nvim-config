@@ -6,6 +6,8 @@ vim.o.modeline = false
 opt.whichwrap:append("h,l,<,>,[,]")
 vim.o.tags = "./tags;"
 vim.o.swapfile = false
+-- Writing a file formats nothing, in any language: <leader>cf or :LazyFormat does. <leader>uf turns it on.
+vim.g.autoformat = false
 opt.spelllang = { "en", "cjk" }
 -- UTF-8 and LF for a new file on every system (Windows' default is CRLF); a file read keeps its encoding and line
 -- ends, and a project .editorconfig wins. Only a new file that Windows programs alone read gets CRLF: cmd.exe misreads
