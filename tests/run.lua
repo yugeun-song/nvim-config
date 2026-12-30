@@ -63,6 +63,7 @@ local tests = {
   },
   { name = "config-fuzz", command = lua_test("tests/config_fuzz/run.lua"), minutes = 10 },
   { name = "code-navigation", command = lua_test("tests/code_navigation/check.lua"), minutes = 5 },
+  { name = "coding-style", command = lua_test("tests/coding_style/check.lua"), minutes = 2 },
   { name = "focus-events", command = lua_test("tests/focus_events/check.lua"), minutes = 2 },
   { name = "msvc-database", command = lua_test("tests/msvc_compile_database/check.lua"), minutes = 20 },
   {

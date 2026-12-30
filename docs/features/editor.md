@@ -27,7 +27,7 @@ Writing a file formats nothing, in any language (`vim.g.autoformat = false` in `
 | Kotlin | `ktlint`; `detekt` only where the project ships `config/detekt/detekt.yml` or `detekt.yml` | lint on read and save |
 | YAML | `yamllint` | lint |
 
-clang-format takes a `.clang-format` or `_clang-format` found upward; without one, the [C coding style](lang.md#c-and-c) in C, C++ and CUDA, and its own defaults (LLVM) in Objective-C. yamllint takes the nearest `.yamllint`, `.yamllint.yaml` or `.yamllint.yml`, else `$YAMLLINT_CONFIG_FILE` or `~/.config/yamllint/config`, else `relaxed` without line length. Formatters for other languages are in [languages](lang.md).
+clang-format takes a `.clang-format` or `_clang-format` found upward; without one, `styles/c_family/.clang-format`, the coding style of c-programming that every C-family language here follows by default ([C and C++](lang.md#c-and-c)). yamllint takes the nearest `.yamllint`, `.yamllint.yaml` or `.yamllint.yml`, else `$YAMLLINT_CONFIG_FILE` or `~/.config/yamllint/config`, else `relaxed` without line length. Formatters for other languages are in [languages](lang.md).
 
 On Windows, a linter, or a formatter that starts through `cmd.exe`, is not run for a file whose path or folder holds `& | % ^ < > ! "` or a line break; Mason's programs start without `cmd.exe` ([why](util.md#no-cmdexe-between-neovim-and-a-tool)).
 

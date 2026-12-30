@@ -98,6 +98,10 @@ Only this command starts it. When it ends or is interrupted it removes everythin
 3. The indexes after files were deleted, added and edited: no hit may be in a file that is gone, each must be on the line as it is now, and `gr` must list the files that came since.
 4. clangd with files that change behind it (references, definitions, headers saved or not, symbols, a function that moved to a file clangd does not know), and three programs that define the same names.
 
+### Coding style
+
+`nvim -l tests/coding_style/check.lua` runs on any system in about 2 s, without the plugins, in a throwaway directory. A C-family file with no `.clang-format` above it must get the style of `styles/c_family/`: its options, its indentation while typing and clang-format's result. A project's own `.clang-format` or `.editorconfig` must win, but for the indentation of a `[*]` section. Without clang-format 17 or later those steps print SKIP.
+
 ### Configuration fuzz
 
 `nvim -l tests/config_fuzz/run.lua [--seed N] [--steps N]` (300 steps, about a minute) runs on any system where Neovim loads this repository as its configuration:

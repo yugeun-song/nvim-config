@@ -1,16 +1,26 @@
--- Indentation of a C, C++ or CUDA buffer: a .clang-format found upward, else 8-column tabs when the file starts more
--- lines with a tab than with two spaces, else 4 spaces. A project .editorconfig applies after this and wins.
+-- Indentation of a C-family buffer: a .clang-format found upward, else the C coding style's (styles/c_family/). A
+-- project .editorconfig applies after this and wins.
 local M = {}
 
-local CLANG_FORMAT_STYLE_INDENT = {
-  llvm = 2,
-  google = 2,
-  chromium = 2,
-  mozilla = 2,
-  webkit = 4,
-  microsoft = 4,
-  gnu = 2,
+-- What the keys read below are in LLVM, clang-format's default style, and where its other styles differ.
+local LLVM = {
+  IndentWidth = 2,
+  TabWidth = 8,
+  ContinuationIndentWidth = 4,
+  AccessModifierOffset = -2,
+  IndentCaseLabels = "false",
+  NamespaceIndentation = "None",
 }
+
+local PREDEFINED_STYLES = {
+  google = { AccessModifierOffset = -1, IndentCaseLabels = "true" },
+  chromium = { AccessModifierOffset = -1, IndentCaseLabels = "true" },
+  mozilla = { ContinuationIndentWidth = 2, IndentCaseLabels = "true" },
+  webkit = { IndentWidth = 4, AccessModifierOffset = -4 },
+  microsoft = { IndentWidth = 4, TabWidth = 4 },
+}
+
+local MAX_WIDTH = 32
 
 -- UseTab values (false and true are old spellings): only Never indents with spaces.
 local USE_TAB_EXPANDS = {
@@ -94,15 +104,62 @@ local function style_keys(path, extension)
   end
 end
 
--- A width Neovim takes: a whole number from 1 to 32. -4, 0, 4.5 or 1e10 in a .clang-format would make setting
+-- A whole number from lowest to MAX_WIDTH, or nil. -4, 0, 4.5 or 1e10 as a width in a .clang-format would make setting
 -- 'shiftwidth' raise inside FileType, and the rest of the buffer's setup (no autoformat) would not happen.
-local function width(value)
+local function whole_number(value, lowest)
   local n = tonumber(value)
 
-  return n and n == math.floor(n) and n >= 1 and n <= 32 and n or nil
+  return n and n == math.floor(n) and n >= lowest and n <= MAX_WIDTH and n or nil
 end
 
-local function clang_format_indent(bufname)
+-- 'cinoptions' that indent a line as clang-format does with these keys.
+local function cinoptions(keys, defaults, shiftwidth)
+  local continuation = whole_number(keys.ContinuationIndentWidth, 0) or defaults.ContinuationIndentWidth
+  local access_offset = whole_number(keys.AccessModifierOffset, -MAX_WIDTH) or defaults.AccessModifierOffset
+  local access_column = math.max(0, shiftwidth + access_offset)
+  local indents_case = (keys.IndentCaseLabels or defaults.IndentCaseLabels) == "true"
+  local indents_namespace = (keys.NamespaceIndentation or defaults.NamespaceIndentation) == "All"
+
+  return table.concat({
+    indents_case and ":s" or ":0",
+    -- The block after a case label lines up with the label.
+    "l1",
+    -- C++ access modifiers, and the members after them.
+    ("g%d,h%d"):format(access_column, shiftwidth - access_column),
+    indents_namespace and "N0" or "N-s",
+    -- extern "C"
+    "E-s",
+    -- C++ lambdas
+    "j1",
+    -- Lines broken inside parentheses line up after the innermost open one.
+    "(0,u0,U1",
+    "+" .. continuation,
+  }, ",")
+end
+
+-- The indentation that a .clang-format's keys say.
+local function indentation_of(keys, based_on)
+  local defaults = vim.tbl_extend("force", LLVM, PREDEFINED_STYLES[(based_on or ""):lower()] or {})
+  local shiftwidth = whole_number(keys.IndentWidth, 1) or defaults.IndentWidth
+  local expands = USE_TAB_EXPANDS[keys.UseTab]
+
+  return {
+    shiftwidth = shiftwidth,
+    tabstop = whole_number(keys.TabWidth, 1) or defaults.TabWidth,
+    expandtab = expands == nil or expands,
+    cinoptions = cinoptions(keys, defaults, shiftwidth),
+  }
+end
+
+-- The indentation of the C coding style.
+function M.default()
+  local path = require("features.lang.c.coding_style").CLANG_FORMAT_FILE
+  local keys = assert(documents(path), "cannot read " .. path)[1]
+
+  return indentation_of(keys, keys.BasedOnStyle)
+end
+
+local function project_indentation(bufname)
   if bufname == "" then
     return nil
   end
@@ -133,50 +190,25 @@ local function clang_format_indent(bufname)
     keys = vim.tbl_extend("force", keys, layer)
   end
 
-  local based = (layers[1].BasedOnStyle or ""):lower()
-  local expands = USE_TAB_EXPANDS[keys.UseTab]
-
-  return {
-    shiftwidth = width(keys.IndentWidth) or CLANG_FORMAT_STYLE_INDENT[based] or 2,
-    tabstop = width(keys.TabWidth) or based == "microsoft" and 4 or 8,
-    expandtab = expands == nil or expands,
-  }
-end
-
-local function indents_with_tabs(buf)
-  local tabs, spaces = 0, 0
-
-  for _, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, 2000, false)) do
-    if line:find("^\t") then
-      tabs = tabs + 1
-    elseif line:find("^  ") then
-      spaces = spaces + 1
-    end
-  end
-
-  return tabs > spaces
+  return indentation_of(keys, layers[1].BasedOnStyle)
 end
 
 -- Called from FileType, so the window's option belongs to that buffer.
 function M.apply(buf)
   local opt = vim.bo[buf]
-  local style = clang_format_indent(vim.api.nvim_buf_get_name(buf))
+  local style = project_indentation(vim.api.nvim_buf_get_name(buf)) or M.default()
 
-  if style then
-    opt.tabstop = style.tabstop
-    opt.shiftwidth = style.shiftwidth
-    opt.softtabstop = style.shiftwidth
-    opt.expandtab = style.expandtab
-  elseif indents_with_tabs(buf) then
-    opt.tabstop = 8
-    opt.shiftwidth = 8
-    opt.softtabstop = 8
-    opt.expandtab = false
-  else
-    opt.tabstop = 8
-    opt.shiftwidth = 4
-    opt.softtabstop = 4
-    opt.expandtab = true
+  opt.tabstop = style.tabstop
+  opt.shiftwidth = style.shiftwidth
+  opt.softtabstop = style.shiftwidth
+  opt.expandtab = style.expandtab
+  opt.cinoptions = style.cinoptions
+
+  -- Not tree-sitter's: it puts "case" a step in from "switch" in every style, and loses its place while a brace is
+  -- still open. Objective-C keeps its own, which calls cindent() and lines up message arguments.
+  if opt.filetype ~= "objc" then
+    opt.indentexpr = "cindent(v:lnum)"
+    vim.b[buf].undo_indent = (vim.b[buf].undo_indent or "setlocal cindent<") .. " | setlocal indentexpr< cinoptions<"
   end
 
   vim.wo[0][0].list = true

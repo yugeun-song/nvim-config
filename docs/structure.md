@@ -41,11 +41,12 @@ nvim-config/
 ├── colors/                      spaceduck-remix.lua
 ├── neovide/config.toml          Neovide's own settings, linked to its configuration directory
 ├── native/                      windows_ime_helper.c, windows_wsl_bridge.c and their .clang-format
+├── styles/c_family/             .clang-format and .editorconfig: the style of C-family files whose project sets none
 ├── scripts/                     check_repository.lua, update_credits.lua, reset_to_fresh_clone.lua, open-at.lua,
 │                                wsl.lua, alive_lsp_over_stdio.lisp
 ├── tests/                       run.lua (all that this system can run), containers/ and korean_input/ (Linux host),
 │                                managed_paths/, msvc_compile_database/, windows_ime_helper/, windows_wsl_bridge/,
-│                                focus_events/, config_fuzz/, code_navigation/
+│                                focus_events/, config_fuzz/, code_navigation/, coding_style/
 └── docs/                        this documentation; docs/features/ has one page per category, agent-guide.md the
                                  agents' guide to this repository, agent-rules.md the rules that the author's repositories share
 ```

@@ -1,0 +1,33 @@
+# The C coding style of https://github.com/yugeun-song/c-programming, for a C-family file with no .clang-format above it.
+# lua/features/lang/c/coding_style.lua hands it to clang-format, and indentation.lua indents by it.
+# clang-format 16 or later reads it: Cpp11BracedListStyle's false is the older name of Block.
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 0
+BreakBeforeTernaryOperators: false
+ContinuationIndentWidth: 0
+BracedInitializerIndentWidth: 4
+BreakBeforeBraces: Custom
+BraceWrapping:
+    AfterFunction: true
+InsertBraces: true
+AllowShortFunctionsOnASingleLine: None
+AllowShortEnumsOnASingleLine: false
+Cpp11BracedListStyle: false
+AlignTrailingComments:
+    Kind: Never
+AlignEscapedNewlines: Left
+IndentPPDirectives: None
+IncludeBlocks: Regroup
+IncludeCategories:
+    - Regex: '^<readline/'
+      Priority: 1
+      SortPriority: 2
+    - Regex: '^<'
+      Priority: 1
+      SortPriority: 1
+    - Regex: '^"'
+      Priority: 3
+# clang-format finds the main header of .c, .cc, .cpp, .cxx, .m and .mm files by itself.
+IncludeIsMainSourceRegex: '\.cu$'
+InsertNewlineAtEOF: true

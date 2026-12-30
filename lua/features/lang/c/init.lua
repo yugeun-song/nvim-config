@@ -3,12 +3,12 @@
 -- The macro painter starts with the assembly painters (lua/plugins/lang/asm.lua), whose scanner it shares.
 local M = {}
 
--- The C coding style (its indentation, clang-format's style, 100 columns) and <C-]> through tags serve these.
-M.STYLED = { "c", "cpp", "cuda" }
+-- clangd's languages, which the C coding style (its indentation, clang-format's style, 100 columns) serves too.
+-- lua/config/options.lua and all_ifdef_branches/filetypes.lua read them.
+M.C_FAMILY = { "c", "cpp", "cuda", "objc", "objcpp" }
 
--- clangd's languages: the styled ones and Objective-C, which keeps clang-format's defaults. lua/config/options.lua
--- and all_ifdef_branches/filetypes.lua read them.
-M.C_FAMILY = vim.list_extend(vim.list_slice(M.STYLED), { "objc", "objcpp" })
+-- <C-]> goes through tags in these.
+M.TAGGED = { "c", "cpp", "cuda", "asm" }
 
 -- gf on #include serves these.
 M.FILETYPES = vim.list_extend(vim.list_slice(M.C_FAMILY), { "asm", "ld" })
@@ -16,14 +16,16 @@ M.FILETYPES = vim.list_extend(vim.list_slice(M.C_FAMILY), { "asm", "ld" })
 function M.setup()
   local group = vim.api.nvim_create_augroup("c_and_cpp", { clear = true })
 
+  require("features.lang.c.coding_style").setup()
+
   vim.api.nvim_create_autocmd("FileType", {
     group = group,
-    pattern = M.STYLED,
+    pattern = M.C_FAMILY,
     callback = function(args)
       require("features.lang.c.indentation").apply(args.buf)
       require("features.lang.c.coding_style").apply(args.buf)
     end,
-    desc = "Indent C, C++ and CUDA per .clang-format, else tabs if the file uses them, else 4 spaces; 100 columns without one",
+    desc = "Indent C-family files per .clang-format; without one, the C coding style of styles/c_family",
   })
 
   vim.api.nvim_create_autocmd("FileType", {
@@ -38,9 +40,7 @@ function M.setup()
   vim.api.nvim_create_autocmd("LspAttach", {
     group = group,
     callback = function(args)
-      local ft = vim.bo[args.buf].filetype
-
-      if ft == "asm" or vim.list_contains(M.STYLED, ft) then
+      if vim.list_contains(M.TAGGED, vim.bo[args.buf].filetype) then
         vim.bo[args.buf].tagfunc = ""
       end
     end,

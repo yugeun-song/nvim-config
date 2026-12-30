@@ -1,0 +1,10 @@
+# What the C coding style asks of the editor, for a C-family file with no .clang-format above it. A property that the
+# project's own .editorconfig sets wins, its indentation only from a section for C files, not from [*].
+# lua/features/lang/c/coding_style.lua reads it as one section.
+# No charset and no end_of_line: a file read keeps its own, and lua/config/options.lua gives a new one UTF-8 and LF. No
+# trim_trailing_whitespace: writing a file changes none of its lines.
+[*]
+indent_style = space
+indent_size = 4
+max_line_length = 100
+insert_final_newline = true
