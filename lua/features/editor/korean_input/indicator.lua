@@ -144,6 +144,8 @@ local switching, generation = 0, 0
 local im_timer = nil
 local im_interval = im and im.signals and IME_INTERVAL_WITH_SIGNALS_MS or IME_INTERVAL_MS
 local signalled = false
+-- Whether the input method was read since Neovim got the focus.
+local has_read = false
 
 local read_im
 
@@ -177,9 +179,14 @@ local function ask_for_tray()
   pcall(vim.system, im.has_tray, { text = true, timeout = IME_TIMEOUT_MS }, vim.schedule_wrap(on_answer))
 end
 
--- A change found after a signal shows that signals come; one found without, that they do not.
+-- A change found after a signal shows that signals come; one found without, that they do not. The first reading after
+-- FocusGained is no proof that they do not: the switch to English may have come before dbus-monitor listened.
 local function learn_from_change()
-  set_im_interval(signalled and IME_INTERVAL_WITH_SIGNALS_MS or IME_INTERVAL_MS)
+  if signalled then
+    set_im_interval(IME_INTERVAL_WITH_SIGNALS_MS)
+  elseif has_read then
+    set_im_interval(IME_INTERVAL_MS)
+  end
 end
 
 read_im = function()
@@ -208,7 +215,7 @@ read_im = function()
       learn_from_change()
     end
 
-    signalled = false
+    signalled, has_read = false, true
   end
 
   local ok = pcall(vim.system, im.cmd, { text = true, timeout = IME_TIMEOUT_MS }, vim.schedule_wrap(on_exit))
@@ -357,6 +364,7 @@ function M.start()
     end
 
     if im then
+      has_read = false
       read_im()
       poll_im()
       start_watcher(im.signals, on_signal, function()

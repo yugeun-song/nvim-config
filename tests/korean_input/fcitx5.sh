@@ -32,6 +32,12 @@ count_queries() {
   export PATH="$WORK/bin:$PATH"
 }
 
+# From here on, dbus-monitor starts to listen SECONDS later. Needs count_queries before.
+slow_monitor() {
+  printf '#!/bin/sh\nsleep %s\nexec /usr/bin/dbus-monitor "$@"\n' "$1" >"$WORK/bin/dbus-monitor"
+  chmod +x "$WORK/bin/dbus-monitor"
+}
+
 queries_in_two_seconds() {
   local before
   sleep 0.5
@@ -162,6 +168,14 @@ for round in 1 2 3 4; do
   expect_mark en 1 "regaining the focus shows en"
   check "and it still asks seldom" asks_seldom
 done
+
+# It then misses the signal of the switch that regaining the focus starts.
+slow_monitor 0.3
+hangul_on 1 "Hangul before the focus goes"
+focus Lost
+focus Gained
+expect_mark en 1 "dbus-monitor listens late: regaining the focus shows en"
+check "and it still asks seldom" asks_seldom
 
 quit_neovim
 check "nothing is left after Neovim" wait_until 2 has_no_monitor
