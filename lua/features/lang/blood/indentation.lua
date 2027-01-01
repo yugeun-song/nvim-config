@@ -11,9 +11,11 @@ local M = {}
 M.joins = {}
 local VALUE = "= => += -= *= /= %= &= |= ^= <<= >>="
 local REST = "is -> ?? || && | & ^ == != < <= > >= << >> + - * / %"
+
 for word in VALUE:gmatch("%S+") do
   M.joins[word] = "value"
 end
+
 for word in REST:gmatch("%S+") do
   M.joins[word] = "rest"
 end
@@ -44,18 +46,24 @@ local CODE, TEXT, BYTES, BLOCK = "[\"'/{}()%[%]]", '[\\"$]', '[\\"]', "[\\$]"
 local function scan(text, lnum, top)
   local code, at = "", 1
   local ended = top.stops == BLOCK and text:match('^%s*"""()')
+
   if ended then
     top, at = top.up, ended
   end
+
   while true do
     local s, e = text:find(top.stops or CODE, at)
+
     if not top.stops then
       code = code .. text:sub(at, e)
     end
+
     if not s then
       return top, code
     end
+
     local c, two = text:sub(s, s), text:sub(s, s + 1)
+
     at = e + 1
     if top.stops then
       if c == '"' then
@@ -72,6 +80,7 @@ local function scan(text, lnum, top)
     elseif c == '"' then
       local stops = TEXT
       local hashes = code:match('%f[%w_#]r(#*)"$')
+
       if hashes then
         stops = '"' .. hashes
       elseif code:find('%f[%w_#][bc]"$') then
@@ -79,9 +88,11 @@ local function scan(text, lnum, top)
       elseif text:sub(s, s + 2) == '"""' then
         stops, at = BLOCK, s + 3
       end
+
       top = { from = lnum, first = lnum, up = top, stops = stops }
     elseif c:find("[{(%[]") then
       local arms = code:match("%f[%w_](match) [^{]*{$") or code:match("%f[%w_](catch) {$")
+
       top = { from = lnum, first = lnum, up = top, arms = arms }
     elseif c ~= "/" then
       top = top.up or top
@@ -97,20 +108,26 @@ end
 ---whether a statement or item starts in it.
 local function place(state, body)
   local top = state.top
+
   if body:find("^[})%]]") then
     return top.from, 0, false
   end
+
   if state.next == "value" then
     return top.first, 1, true
   end
+
   if state.next == "rest" then
     return top.first, 1, false
   end
+
   if not state.next then
     local word = body:match("^%S*")
+
     if word == "else" or word == "catch" then
       -- They line up with an `if` or `try` that starts the statement.
       local head = line(top.first):match("^%s*(%l+) ")
+
       return top.first, (head == "if" or head == "try") and 0 or 1, false
     elseif top.arms and word == "|" then
       return top.first, 0, false
@@ -118,38 +135,48 @@ local function place(state, body)
       return top.first, 1, false
     end
   end
+
   if not top.up then
     return nil, 0, true
   end
+
   return top.from, 1, true
 end
 
 ---The state after a line.
 local function after(state, text, lnum)
   local top, body = state.top, vim.trim(text)
+
   if not top.stops and body ~= "" and not body:find("^//") then
     local _, _, new = place(state, body)
+
     if new then
       top = { from = top.from, first = lnum, up = top.up, arms = top.arms }
     end
   end
+
   local code
+
   top, code = scan(text, lnum, top)
   code = vim.trim(code)
   if top.stops then
     return { top = top }
   end
+
   if code == "" then
     return { top = top, next = state.next }
   end
+
   if code:find("{$") and top.up.first < lnum then
     -- The block of a statement that spans lines is in from the statement's first line, unless this
     -- line has a block of its own.
     local own = top.arms == "match" or not state.top.stops and (body:find("^else ") or body:find("^catch "))
+
     if not own then
       top.from = top.up.first
     end
   end
+
   return { top = top, next = code:find("[{(%[,]$") and "new" or M.joins[code:match("%S+$")] }
 end
 
@@ -162,6 +189,7 @@ local function keep_tabs(states, buf, on)
   if on == (states.keeps or false) or (on and vim.bo.preserveindent) then
     return
   end
+
   vim.bo[buf].preserveindent, states.keeps = on, on
   if on then
     vim.schedule(function()
@@ -176,6 +204,7 @@ end
 function M.get(lnum)
   local buf = vim.api.nvim_get_current_buf()
   local states = states_of[buf]
+
   if not states then
     states = { { top = { from = 1, first = 1 }, next = "new" } }
     states_of[buf] = states
@@ -191,16 +220,21 @@ function M.get(lnum)
       end,
     })
   end
+
   for i = #states, lnum - 1 do
     states[i + 1] = after(states[i], line(i), i)
   end
+
   local state = states[lnum]
   local in_string = state.top.stops ~= nil
+
   keep_tabs(states, buf, in_string)
   if in_string then
     return -1
   end
+
   local from, steps = place(state, vim.trim(line(lnum)))
+
   return (from and vim.fn.indent(from) or 0) + steps * vim.fn.shiftwidth()
 end
 
