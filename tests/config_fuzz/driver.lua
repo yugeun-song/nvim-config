@@ -546,6 +546,10 @@ end
 table.sort(weighted)
 
 local function is_lua_error(text)
+  -- Neovim's own error in a command that an action calls from Lua (E1513 in a hover window, which keeps its buffer)
+  -- comes with this file's position before it, and is no Lua error.
+  text = text:gsub("%S*driver%.lua:%d+: (Vim[:(])", "%1")
+
   return text:find("E5108", 1, true)
     or text:find("E5113", 1, true)
     or text:find("E5560", 1, true)
