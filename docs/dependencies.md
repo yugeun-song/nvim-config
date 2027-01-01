@@ -78,6 +78,7 @@ Everything this configuration uses: how much it needs each one, and who installs
 | Ruby | `ruby` (Mason's gems), Bundler (ruby-lsp), `irb` (REPL) | all |
 | Lean | `elan` | all |
 | C# | the .NET SDK 10 or later, which fetches the server | all |
+| Blood | `blood` (server; its release names the parser's) | all; parser: Linux, macOS |
 | Elixir | `elixir` (Expert, ElixirLS) | all |
 | Erlang | `erl` (elp) | all |
 | Java and Kotlin | a JDK (jdtls, kotlin-lsp, detekt, ktlint) | all |
@@ -183,10 +184,10 @@ Installed by Mason on every system with a build; with none, a program of the sam
 | rubocop | Ruby lint and format (its own server) | Ruby |
 | rdbg | Ruby debugging | Ruby, a C compiler |
 
-Not from Mason: `ruff` (PATH), haskell-language-server (GHCup), alive-lsp (ocicl), the C# server (`dotnet tool exec`), and the second clangd for assembler (`clangd_asm`, the same `clangd`).
+Not from Mason: `ruff` (PATH), haskell-language-server (GHCup), alive-lsp (ocicl), the C# server (`dotnet tool exec`), Blood's (`blood lsp`), and the second clangd for assembler (`clangd_asm`, the same `clangd`).
 
 ## Parsers
 
-Built by nvim-treesitter with the `tree-sitter` CLI and a C compiler: asm, awk, bash, c, c_sharp, commonlisp, cpp, css, cuda, devicetree, diff, dockerfile, eex, elixir, erlang, git_config, git_rebase, gitattributes, gitcommit, haskell, heex, html, java, javascript, jsdoc, json, julia, kconfig, kotlin, linkerscript, lua, luadoc, luap, make, markdown, markdown_inline, printf, python, query, racket, regex, ruby, rust, toml, tsx, typescript, vim, vimdoc, xml, yaml.
+Built by nvim-treesitter with the `tree-sitter` CLI and a C compiler: asm, awk, bash, c, c_sharp, commonlisp, cpp, css, cuda, devicetree, diff, dockerfile, eex, elixir, erlang, git_config, git_rebase, gitattributes, gitcommit, haskell, heex, html, java, javascript, jsdoc, json, julia, kconfig, kotlin, linkerscript, lua, luadoc, luap, make, markdown, markdown_inline, printf, python, query, racket, regex, ruby, rust, toml, tsx, typescript, vim, vimdoc, xml, yaml; blood where its toolchain is installed.
 
 On Windows, `:TSUpdate` cannot delete a parser DLL a running Neovim has loaded; nvim-treesitter leaves it as `<lang>.so<number>`, and once the number prints as `2.96e+14` it lists the copy as a language (`Parser not available for language "markdown.so2"`). Each start deletes those copies in the background (`lua/plugins/treesitter.lua`); one another Neovim still holds goes at a later start.

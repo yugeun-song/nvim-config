@@ -26,7 +26,7 @@ nvim-config/
 │   │   │                        ANSI colours
 │   │   ├── editor/              explorer, pickers, Trouble, Open Folder, reload, Korean input, key cheat sheet
 │   │   ├── lang/                one file per language: c, asm, cuda, lisp (with Racket), ruby, haskell, lean, python,
-│   │   │                        elixir, rust, typescript, csharp, markdown
+│   │   │                        elixir, rust, typescript, csharp, blood, markdown
 │   │   ├── lsp/                 servers only for buffers with a file, attach rules, line diagnostics, the
 │   │   │                        remaining Mason packages
 │   │   ├── dap/                 core (nvim-dap, gdb, LLDB, panels), kbuildlab
@@ -35,7 +35,7 @@ nvim-config/
 │   └── features/                the configuration's own code, in the same categories and under the same names
 │       ├── ui/ editor/ lang/ lsp/ dap/ util/
 │       └── <category>/health.lua   :checkhealth features.<category>
-├── after/ftplugin/              lean.lua, lisp.lua, racket.lua, ruby.lua, man.lua
+├── after/ftplugin/              blood.lua, lean.lua, lisp.lua, racket.lua, ruby.lua, man.lua
 ├── after/queries/asm/           injections.scm: C in .S/.s directives
 ├── queries/asm/                 highlights.scm
 ├── colors/                      spaceduck-remix.lua
@@ -61,7 +61,7 @@ The categories are LazyVim's own (its `lazyvim/plugins` and `extras` use the sam
 |---|---|---|
 | `ui` | colorscheme, statusline, notifications, dashboard, search count, keystroke display, man pages, Neovide | [UI](features/ui.md) |
 | `editor` | options, motions, explorer, pickers, formatting, linting, reload, Open Folder, opening from other programs, Korean input, key cheat sheet | [editor](features/editor.md) |
-| `lang` | C, C++, assembly, CUDA, MSVC, Lisp, Racket, Ruby, Haskell, Lean, Python, Elixir, Rust, TypeScript, C#, Markdown | [languages](features/lang.md) |
+| `lang` | C, C++, assembly, CUDA, MSVC, Lisp, Racket, Ruby, Haskell, Lean, Python, Elixir, Rust, TypeScript, C#, Blood, Markdown | [languages](features/lang.md) |
 | `lsp` | attach rules, line diagnostics, Mason packages | [language servers](features/lsp.md) |
 | `dap` | nvim-dap, gdb, LLDB, QEMU, kbuildlab guests, panels | [debugging](features/dap.md) |
 | `util` | where everything is kept, tool paths, `:FeatureStatus`, Discord Rich Presence, the Windows platform code | [utilities](features/util.md) |
@@ -78,6 +78,7 @@ A spec and its code share a path: `lua/plugins/<category>/<name>.lua` has its co
 | `plugins/editor/korean_input.lua` | `features/editor/korean_input/` (`init.lua`, `backends.lua`, `indicator.lua`, `ibus.lua`, `wsl_bridge.lua`) |
 | `plugins/lang/c.lua` | `features/lang/c/` (indentation, coding style, `#include` gf, clangd, its configuration and its answers held to the files and the program as they are, compile databases, cscope, what the project's indexes and files say of a name, all `#if` branches, macro bodies, MSVC) |
 | `plugins/lang/asm.lua` | `features/lang/asm/` (colours; `gd`, `gr` and `K` in assembler and inline assembly: what the file defines, what it includes, the rest of the project; the second clangd and what it says of the preprocessor) |
+| `plugins/lang/blood.lua` | `features/lang/blood/` (the installed release and PATH, indentation) |
 | `plugins/dap/core.lua` | `features/dap/core/` (`init.lua`, `launch_configurations.lua`, `session_panels.lua` (what a session's events do to the panels), `commands.lua` (`:Dbg...`), `sessions/`, `panels/`) |
 | `plugins/util/managed_paths.lua` | `features/util/managed_paths.lua` |
 

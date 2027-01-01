@@ -137,6 +137,7 @@ vim.filetype.add({
     s = "asm",
     sx = "asm",
     lds = "ld",
+    blood = "blood",
   }),
   pattern = {
     [".*%.lds%.S"] = "ld",

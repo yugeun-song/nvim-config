@@ -31,6 +31,7 @@ local PROGRAMS = {
     "the Haskell server",
   },
   { "Lean 4", "https://lean-lang.org", "Apache-2.0", "Lean, through elan" },
+  { "Blood", "https://github.com/anomalyco/blood", "MIT", "the Blood server, parser and queries" },
   { "ruff", "https://github.com/astral-sh/ruff", "MIT", "Python lint and format" },
   { ".NET SDK", "https://dotnet.microsoft.com", "MIT", "runs the C# server (`dotnet tool exec`)" },
   { "Roslyn language server", "https://github.com/dotnet/roslyn", "MIT", "the C# server" },
@@ -87,6 +88,7 @@ local ADAPTED = {
   "[nvim-hlslens](https://github.com/kevinhwang91/nvim-hlslens) by kevinhwang91 (BSD-3-Clause): the lens override and search keys in `lua/plugins/ui/search_count.lua`.",
   "[kanagawa.nvim](https://github.com/rebelot/kanagawa.nvim) by Tommaso Laurenzi (MIT): the float and gutter recipes in `lua/plugins/colorscheme.lua`.",
   "[fastfetch](https://github.com/fastfetch-cli/fastfetch) (MIT): the system logos in `lua/features/ui/dashboard.lua`.",
+  "[Blood](https://github.com/anomalyco/blood) by Anomaly (MIT): the indentation in `lua/features/lang/blood/indentation.lua` and the settings in `after/ftplugin/blood.lua`.",
   "[Simple Icons](https://simpleicons.org) (CC0-1.0): the logos' brand colours.",
   "[presence.nvim](https://github.com/andweeb/presence.nvim) by andweeb: the public Discord application ID and its `neovim` art.",
 }

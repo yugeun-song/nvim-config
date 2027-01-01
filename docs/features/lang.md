@@ -1,6 +1,6 @@
 # Languages
 
-C and the Linux kernel first: clangd, cscope and `tags` tuned for big trees, assembly that reads right, CUDA and Visual Studio projects in clangd; then Lisp, Racket, Ruby, Haskell, Lean, Python, Elixir, Rust, TypeScript, C# and Markdown. One spec file per language in `lua/plugins/lang/`, with its parsers, Mason packages, servers, formatters, linters and debugger; code: `lua/features/lang/`, `after/`, `queries/`.
+C and the Linux kernel first: clangd, cscope and `tags` tuned for big trees, assembly that reads right, CUDA and Visual Studio projects in clangd; then Lisp, Racket, Ruby, Haskell, Lean, Python, Elixir, Rust, TypeScript, C#, Blood and Markdown. One spec file per language in `lua/plugins/lang/`, with its parsers, Mason packages, servers, formatters, linters and debugger; code: `lua/features/lang/`, `after/`, `queries/`.
 
 ## C and C++
 
@@ -126,6 +126,14 @@ Microsoft's Roslyn language server (`csharp.lua`), the one Visual Studio Code's 
 - Loading a project runs its MSBuild files, as any C# IDE does. Restore and design-time builds write the project's `obj` output, so a tree that Visual Studio on Windows and Neovim in WSL both open needs an output directory per system (`ArtifactsPath` or `BaseIntermediateOutputPath` set per OS in `Directory.Build.props`), or each side's restore replaces the other's.
 - No debugger: Microsoft's .NET debugger is licensed for Microsoft's IDEs only, and no third-party one is set up.
 
+## Blood
+
+[Blood](https://blood-lang.org)'s own toolchain (`blood.lua`): `blood lsp` is the server, with diagnostics, hover, go-to-definition, symbols and folding. It has no completion, rename, references or formatting yet.
+
+- **PATH** (`blood/toolchain.lua`). The installer leaves PATH to the shell's startup file. Where `blood` is missing from it (Neovide started from the desktop, a shell without that line), Neovim appends `$BLOOD_HOME/bin`, else `~/.blood/bin`, so an earlier `blood` wins.
+- **Parser and queries** come from the sources of the installed release, which `~/.blood/default` names, so no version is written here. The first start downloads that release's source archive (59 MB for v0.0.30) and keeps only the built parser and the queries. After `blood update`, run `:TSUpdate blood`. Without a toolchain the parser is not asked for; on Windows, where the installer uses another directory, there is none.
+- **Style.** Blood has no formatter. `after/ftplugin/blood.lua` and `blood/indentation.lua` are its own Neovim files: four spaces, `//` comments, and its indentation while typing and on `=`, which needs no parser.
+
 ## Markdown
 
 markview.nvim renders Markdown in place (`markdown.lua`); it loads at startup, as its README asks. `rumdl` lints without a line-length limit, unless the project's rumdl or markdownlint config sets one.
@@ -161,8 +169,9 @@ For a kernel tree, generate the indexes first: [installation](../installation.md
 | Lean | `elan` |
 | Python | `ruff` |
 | C# | the .NET SDK 10 or later (`dotnet tool exec`) |
+| Blood | `blood` |
 | Parsers | the `tree-sitter` CLI, a C compiler, `curl`, `tar` |
 
 ## Systems
 
-Everything runs on Linux, macOS and Windows, except the MSVC toolchain (Windows only). cscope has no native Windows build: register one by path ([installation](../installation.md#windows)).
+Everything runs on Linux, macOS and Windows, except the MSVC toolchain (Windows only) and Blood's parser (Linux and macOS). cscope has no native Windows build: register one by path ([installation](../installation.md#windows)).
