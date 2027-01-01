@@ -208,6 +208,18 @@ local state = vim.fn.tempname()
 
 vim.fn.mkdir(state, "p")
 
+-- Each test has a cache of its own. Neovim writes a compiled module (vim.loader) in two steps, and another Neovim that
+-- reads the file between them gets an empty module.
+local caches = vim.fn.tempname()
+
+local function cache_of(test)
+  local directory = vim.fs.joinpath(caches, test.name)
+
+  vim.fn.mkdir(directory, "p")
+
+  return directory
+end
+
 local running = 0
 
 local function start(test)
@@ -240,7 +252,7 @@ local function start(test)
   running = running + 1
   local ok, err = pcall(vim.system, test.command, {
     cwd = repo,
-    env = vim.tbl_extend("force", { XDG_STATE_HOME = state }, test.env or {}),
+    env = vim.tbl_extend("force", { XDG_STATE_HOME = state, XDG_CACHE_HOME = cache_of(test) }, test.env or {}),
     text = true,
     timeout = test.minutes * MINUTE_MS,
   }, vim.schedule_wrap(on_exit))
@@ -285,5 +297,6 @@ end
 
 wait_for_room(1)
 vim.fn.delete(state, "rf")
+vim.fn.delete(caches, "rf")
 print(("== %d passed, %d failed, %d skipped"):format(count.PASS, count.FAIL, count.SKIP))
 vim.cmd.cquit((count.FAIL == 0 and count.PASS > 0) and 0 or 1)
