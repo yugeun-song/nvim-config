@@ -89,6 +89,10 @@ Only this command starts it. When it ends or is interrupted it removes everythin
 
 `nvim -l tests/focus_events/check.lua` runs on any system: nothing may work or wait inside a `FocusLost` or `FocusGained` autocmd, where Neovim drops the next focus event ([why](troubleshooting.md#caveats)). It holds the deferred lazy.nvim update check to that.
 
+### Concurrent start
+
+`nvim -l tests/concurrent_start/check.lua` runs on any system where Neovim loads this repository as its configuration, in about 20 s: four Neovims start at the same moment on an empty cache and state, twice, as after an update of the plugins. Each must pass `tests/containers/startup_check.lua`. It covers the two corrections of Neovim at the top of `init.lua`: for a directory that another Neovim makes at the same moment, and for a cache file that it is still writing.
+
 ### Code navigation
 
 `nvim -l tests/code_navigation/check.lua` runs on any system in about 15 s, without the plugins, on small projects in a throwaway root. A step whose tool is missing prints SKIP.

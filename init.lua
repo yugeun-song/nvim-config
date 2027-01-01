@@ -1,5 +1,51 @@
+-- BUG: mkdir() with "p" accepts a directory that exists, but fails (E739) when another Neovim makes it at the same
+-- moment. Of several Neovims that start together for the first time, some then stop in vim.loader, lazy.nvim or a
+-- plugin. After such a failure one more directory of the path exists, so the call is repeated.
+local MAX_PATH_DEPTH = 32
+local make_directory = vim.fn.mkdir
+
+---@diagnostic disable-next-line: duplicate-set-field
+vim.fn.mkdir = function(name, flags, ...)
+  local is_made, result
+
+  for _ = 1, MAX_PATH_DEPTH do
+    is_made, result = pcall(make_directory, name, flags, ...)
+    if is_made then
+      return result
+    end
+
+    if not (tostring(flags):find("p", 1, true) and tostring(result):find("E739:.*file already exists")) then
+      break
+    end
+  end
+
+  error(result, 0)
+end
+
 -- Bytecode cache before startup modules load (lazy.nvim enables it later).
+local load_source = loadfile
+
 vim.loader.enable()
+
+-- BUG: Neovim before 0.13.1 writes a file of that cache in two steps. Another Neovim that starts meanwhile, after an
+-- update of the plugins for example, reads a part of it: require() then returns true instead of the module, or fails
+-- with "malformed bytecode". The module's source is read instead.
+-- TODO: remove this block once Neovim 0.13.1 is the oldest supported (https://github.com/neovim/neovim/pull/43421).
+if vim.fn.has("nvim-0.13.1") == 0 then
+  local load_cached = loadfile
+
+  _G.loadfile = function(filename, mode, env)
+    local chunk = load_cached(filename, mode, env)
+
+    -- A file without its second part is an empty chunk, which ends in its first line. So does a module of one line,
+    -- which is only read twice.
+    if chunk and debug.getinfo(chunk, "S").lastlinedefined > 1 then
+      return chunk
+    end
+
+    return load_source(filename, mode, env)
+  end
+end
 
 -- Modified from https://github.com/LazyVim/starter (Apache-2.0). See THIRD-PARTY-NOTICES.
 -- LazyVim refuses Neovim before 0.11.2; 0.11 starts with a notice.

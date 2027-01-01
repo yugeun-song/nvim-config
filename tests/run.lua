@@ -61,6 +61,12 @@ local tests = {
     minutes = 3,
     output_decides = true,
   },
+  {
+    name = "concurrent-start",
+    command = lua_test("tests/concurrent_start/check.lua"),
+    minutes = 5,
+    is_alone = true,
+  },
   { name = "config-fuzz", command = lua_test("tests/config_fuzz/run.lua"), minutes = 10 },
   { name = "code-navigation", command = lua_test("tests/code_navigation/check.lua"), minutes = 5 },
   { name = "coding-style", command = lua_test("tests/coding_style/check.lua"), minutes = 2 },
